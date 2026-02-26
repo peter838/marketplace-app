@@ -1,29 +1,17 @@
 """
-Marketplace Apps Platform - FastAPI Backend
+Marketplace Apps Platform - FastAPI on AWS Lambda
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
+from mangum import Mangum
 
 from app.core.config import settings
 from app.api import apps, capabilities, auth, products
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Application lifespan events"""
-    # Startup
-    print(f"🚀 Starting {settings.PROJECT_NAME}")
-    yield
-    # Shutdown
-    print(f"👋 Shutting down {settings.PROJECT_NAME}")
-
-
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Platform for third-party app integrations with SourceSage marketplace",
-    lifespan=lifespan,
+    description="Serverless platform for third-party app integrations",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -56,3 +44,7 @@ async def root():
         "version": settings.VERSION,
         "docs": "/docs",
     }
+
+
+# Lambda handler
+handler = Mangum(app, lifespan="off")
