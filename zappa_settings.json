@@ -1,0 +1,113 @@
+{
+    "dev": {
+        "app_function": "app.main.app",
+        "aws_region": "ap-southeast-1",
+        "profile_name": "default",
+        "project_name": "marketplace-apps",
+        "runtime": "python3.11",
+        "s3_bucket": "marketplace-apps-zappa-deployments",
+        "environment_variables": {
+            "DATABASE_URL": "{{DATABASE_URL}}",
+            "REDIS_URL": "{{REDIS_URL}}",
+            "AWS_REGION": "ap-southeast-1",
+            "S3_BUCKET_NAME": "{{S3_BUCKET_NAME}}",
+            "COGNITO_USER_POOL_ID": "{{COGNITO_USER_POOL_ID}}",
+            "COGNITO_CLIENT_ID": "{{COGNITO_CLIENT_ID}}",
+            "STAGE": "dev"
+        },
+        "timeout_seconds": 30,
+        "memory_size": 512,
+        "keep_warm": true,
+        "keep_warm_expression": "rate(4 minutes)",
+        "vpc_config": {
+            "SubnetIds": ["{{SUBNET_ID_1}}", "{{SUBNET_ID_2}}"],
+            "SecurityGroupIds": ["{{SECURITY_GROUP_ID}}"]
+        },
+        "events": [
+            {
+                "function": "app.tasks.scheduled_tasks.daily_cleanup",
+                "expression": "rate(1 day)"
+            }
+        ],
+        "exclude": [
+            "*.pyc",
+            "*.pyo",
+            "*.pyd",
+            "__pycache__",
+            "*.so",
+            "*.egg",
+            "*.egg-info",
+            "dist",
+            "build",
+            "tests",
+            "test",
+            "docs",
+            "*.md",
+            ".git",
+            ".gitignore",
+            ".env",
+            ".venv",
+            "venv",
+            "env",
+            "node_modules",
+            "frontend",
+            "infrastructure",
+            ".github"
+        ],
+        "extra_permissions": [
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                ],
+                "Resource": "arn:aws:s3:::{{S3_BUCKET_NAME}}/*"
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "rds:DescribeDBInstances"
+                ],
+                "Resource": "*"
+            },
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "elasticache:DescribeCacheClusters"
+                ],
+                "Resource": "*"
+            }
+        ]
+    },
+    "staging": {
+        "extends": "dev",
+        "s3_bucket": "marketplace-apps-zappa-deployments-staging",
+        "environment_variables": {
+            "DATABASE_URL": "{{DATABASE_URL}}",
+            "REDIS_URL": "{{REDIS_URL}}",
+            "AWS_REGION": "ap-southeast-1",
+            "S3_BUCKET_NAME": "{{S3_BUCKET_NAME}}",
+            "COGNITO_USER_POOL_ID": "{{COGNITO_USER_POOL_ID}}",
+            "COGNITO_CLIENT_ID": "{{COGNITO_CLIENT_ID}}",
+            "STAGE": "staging"
+        },
+        "domain": "api-staging.yourdomain.com"
+    },
+    "production": {
+        "extends": "dev",
+        "s3_bucket": "marketplace-apps-zappa-deployments-prod",
+        "environment_variables": {
+            "DATABASE_URL": "{{DATABASE_URL}}",
+            "REDIS_URL": "{{REDIS_URL}}",
+            "AWS_REGION": "ap-southeast-1",
+            "S3_BUCKET_NAME": "{{S3_BUCKET_NAME}}",
+            "COGNITO_USER_POOL_ID": "{{COGNITO_USER_POOL_ID}}",
+            "COGNITO_CLIENT_ID": "{{COGNITO_CLIENT_ID}}",
+            "STAGE": "production"
+        },
+        "memory_size": 1024,
+        "timeout_seconds": 60,
+        "domain": "api.yourdomain.com"
+    }
+}
