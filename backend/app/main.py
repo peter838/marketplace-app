@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from mangum import Mangum
 
 from app.core.config import settings
-from app.api import apps, capabilities, auth, products
+from app.api import marketplace
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -26,10 +26,7 @@ app.add_middleware(
 )
 
 # Routers
-app.include_router(auth.router, prefix="/v1/auth", tags=["Authentication"])
-app.include_router(apps.router, prefix="/v1/apps", tags=["Apps"])
-app.include_router(capabilities.router, prefix="/v1/capabilities", tags=["Capabilities"])
-app.include_router(products.router, prefix="/v1/products", tags=["Products"])
+app.include_router(marketplace.router)
 
 
 @app.get("/health")
