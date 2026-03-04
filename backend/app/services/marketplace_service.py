@@ -1,4 +1,5 @@
-"""Marketplace service layer."""
+"""Marketplace service layer with Supabase integration."""
+from app.db.supabase import get_supabase_client
 from app.schemas.marketplace import (
     AppDetail,
     AppListResponse,
@@ -11,91 +12,6 @@ from app.schemas.marketplace import (
 class MarketplaceService:
     """Service for marketplace browsing functionality."""
 
-    # Sample data for MVP - will be replaced with Supabase queries
-    SAMPLE_APPS = [
-        {
-            "id": "app-001",
-            "name": "Kumpulan",
-            "slug": "kumpulan",
-            "short_description": "Group buying made simple for procurement teams",
-            "description": "Kumpulan enables group buying and consolidated purchasing across multiple buyers. Save costs by pooling orders together and negotiating better rates with suppliers.\n\nFeatures:\n- Create and manage buying groups\n- Invite team members and external buyers\n- Consolidate orders automatically\n- Track savings and group performance",
-            "developer_name": "SourceSage",
-            "category_name": "Sourcing & Procurement",
-            "logo_url": "https://placehold.co/128x128/2563eb/ffffff?text=K",
-            "average_rating": 4.5,
-            "review_count": 125,
-            "install_count": 1250,
-            "pricing_type": "freemium",
-            "key_features": ["Group buying", "Order consolidation", "Savings tracking", "Team collaboration"],
-            "screenshots": [
-                "https://placehold.co/800x450/2563eb/ffffff?text=Dashboard",
-                "https://placehold.co/800x450/2563eb/ffffff?text=Groups",
-                "https://placehold.co/800x450/2563eb/ffffff?text=Orders"
-            ],
-            "website_url": "https://kumpulan.sourcesage.co",
-            "support_email": "support@sourcesage.co",
-            "documentation_url": "https://docs.sourcesage.co/kumpulan",
-            "created_at": "2024-01-15T00:00:00Z",
-            "updated_at": "2024-03-01T00:00:00Z",
-        },
-        {
-            "id": "app-002",
-            "name": "ProcureAnalytics",
-            "slug": "procure-analytics",
-            "short_description": "Advanced analytics for procurement decisions",
-            "description": "Get deep insights into your procurement data with ProcureAnalytics. Visualize spending patterns, identify cost-saving opportunities, and make data-driven decisions.\n\nFeatures:\n- Interactive dashboards\n- Spend analysis and categorization\n- Supplier performance metrics\n- Custom report builder",
-            "developer_name": "SourceSage",
-            "category_name": "Analytics & Reporting",
-            "logo_url": "https://placehold.co/128x128/059669/ffffff?text=PA",
-            "average_rating": 4.2,
-            "review_count": 89,
-            "install_count": 890,
-            "pricing_type": "paid",
-            "key_features": ["Interactive dashboards", "Spend analysis", "Supplier metrics", "Custom reports"],
-            "screenshots": [
-                "https://placehold.co/800x450/059669/ffffff?text=Analytics",
-                "https://placehold.co/800x450/059669/ffffff?text=Reports"
-            ],
-            "website_url": "https://analytics.sourcesage.co",
-            "support_email": "support@sourcesage.co",
-            "documentation_url": "https://docs.sourcesage.co/analytics",
-            "created_at": "2024-02-01T00:00:00Z",
-            "updated_at": "2024-03-01T00:00:00Z",
-        },
-        {
-            "id": "app-003",
-            "name": "InvoiceSync",
-            "slug": "invoice-sync",
-            "short_description": "Automated invoice processing and reconciliation",
-            "description": "Streamline your invoice workflow with InvoiceSync. Automatically match invoices to POs, detect discrepancies, and accelerate payment processing.\n\nFeatures:\n- OCR invoice extraction\n- Automatic PO matching\n- Exception handling\n- ERP integration",
-            "developer_name": "SourceSage",
-            "category_name": "Payments & Finance",
-            "logo_url": "https://placehold.co/128x128/d97706/ffffff?text=IS",
-            "average_rating": 4.7,
-            "review_count": 210,
-            "install_count": 2100,
-            "pricing_type": "freemium",
-            "key_features": ["OCR extraction", "PO matching", "Exception handling", "ERP integration"],
-            "screenshots": [
-                "https://placehold.co/800x450/d97706/ffffff?text=Invoices",
-                "https://placehold.co/800x450/d97706/ffffff?text=Matching"
-            ],
-            "website_url": "https://invoicesync.sourcesage.co",
-            "support_email": "support@sourcesage.co",
-            "documentation_url": "https://docs.sourcesage.co/invoicesync",
-            "created_at": "2023-12-01T00:00:00Z",
-            "updated_at": "2024-03-01T00:00:00Z",
-        },
-    ]
-
-    SAMPLE_CATEGORIES = [
-        {"id": "cat-001", "slug": "sourcing-procurement", "name": "Sourcing & Procurement", "app_count": 1},
-        {"id": "cat-002", "slug": "analytics-reporting", "name": "Analytics & Reporting", "app_count": 1},
-        {"id": "cat-003", "slug": "payments-finance", "name": "Payments & Finance", "app_count": 1},
-        {"id": "cat-004", "slug": "product-management", "name": "Product Management", "app_count": 0},
-        {"id": "cat-005", "slug": "logistics-fulfillment", "name": "Logistics & Fulfillment", "app_count": 0},
-    ]
-
     async def list_apps(
         self,
         *,
@@ -105,34 +21,59 @@ class MarketplaceService:
         search: str | None = None,
         sort_by: str = "newest",
     ) -> AppListResponse:
-        """List apps with filtering and pagination."""
-        apps = self.SAMPLE_APPS.copy()
-
+        """List apps with filtering and pagination from Supabase."""
+        db = get_supabase_client()
+        
+        # Build query
+        query = db.table("apps").select(
+            "*, app_categories!inner(name, slug)",
+            count="exact"
+        ).eq("status", "approved")
+        
         # Filter by category
         if category_slug:
-            apps = [a for a in apps if a["category_name"].lower().replace(" & ", "-").replace(" ", "-") == category_slug]
-
+            query = query.eq("app_categories.slug", category_slug)
+        
         # Filter by search
         if search:
-            search_lower = search.lower()
-            apps = [a for a in apps if search_lower in a["name"].lower() or search_lower in a["short_description"].lower()]
-
-        # Sort
-        if sort_by == "newest":
-            apps.sort(key=lambda x: x["created_at"], reverse=True)
-        elif sort_by == "top_rated":
-            apps.sort(key=lambda x: x["average_rating"], reverse=True)
-        elif sort_by == "most_installed":
-            apps.sort(key=lambda x: x["install_count"], reverse=True)
-
-        # Paginate
-        total = len(apps)
-        pages = (total + per_page - 1) // per_page
+            query = query.or_(f"name.ilike.%{search}%,short_description.ilike.%{search}%")
+        
+        # Sorting
+        sort_map = {
+            "newest": "created_at.desc",
+            "top_rated": "average_rating.desc",
+            "most_installed": "install_count.desc",
+        }
+        query = query.order(sort_map.get(sort_by, "created_at.desc"))
+        
+        # Pagination
         offset = (page - 1) * per_page
-        paginated_apps = apps[offset:offset + per_page]
-
+        query = query.range(offset, offset + per_page - 1)
+        
+        response = query.execute()
+        
+        # Transform data
+        items = []
+        for app in response.data:
+            items.append(AppSummary(
+                id=str(app["id"]),
+                name=app["name"],
+                slug=app["slug"],
+                short_description=app["short_description"] or "",
+                developer_name="SourceSage",  # TODO: Join with users table
+                category_name=app["app_categories"]["name"],
+                logo_url=app["logo_url"],
+                average_rating=float(app["average_rating"] or 0),
+                review_count=app["review_count"] or 0,
+                install_count=app["install_count"] or 0,
+                pricing_type=app["pricing_type"] or "free",
+            ))
+        
+        total = response.count or 0
+        pages = (total + per_page - 1) // per_page
+        
         return AppListResponse(
-            items=[AppSummary.model_validate(app) for app in paginated_apps],
+            items=items,
             total=total,
             page=page,
             per_page=per_page,
@@ -140,14 +81,60 @@ class MarketplaceService:
         )
 
     async def get_app_by_slug(self, slug: str) -> AppDetail:
-        """Get app by slug."""
-        for app in self.SAMPLE_APPS:
-            if app["slug"] == slug:
-                return AppDetail.model_validate(app)
-        raise ValueError(f"App with slug '{slug}' not found")
+        """Get app by slug from Supabase."""
+        db = get_supabase_client()
+        
+        response = db.table("apps").select(
+            "*, app_categories!inner(name, slug)"
+        ).eq("slug", slug).eq("status", "approved").single().execute()
+        
+        if not response.data:
+            raise ValueError(f"App with slug '{slug}' not found")
+        
+        app = response.data
+        
+        return AppDetail(
+            id=str(app["id"]),
+            name=app["name"],
+            slug=app["slug"],
+            short_description=app["short_description"] or "",
+            description=app["description"],
+            developer_name="SourceSage",  # TODO: Join with users table
+            category_name=app["app_categories"]["name"],
+            logo_url=app["logo_url"],
+            website_url=app["website_url"],
+            average_rating=float(app["average_rating"] or 0),
+            review_count=app["review_count"] or 0,
+            install_count=app["install_count"] or 0,
+            pricing_type=app["pricing_type"] or "free",
+            pricing_details=app["pricing_details"],
+            key_features=app["key_features"] or [],
+            screenshots=app["screenshots"] or [],
+            demo_video_url=app["demo_video_url"],
+            support_email=app["support_email"],
+            documentation_url=app["documentation_url"],
+            created_at=app["created_at"],
+            updated_at=app["updated_at"],
+        )
 
     async def list_categories(self) -> CategoryList:
-        """List all categories."""
-        return CategoryList(
-            items=[CategoryItem.model_validate(cat) for cat in self.SAMPLE_CATEGORIES]
-        )
+        """List all categories with app counts from Supabase."""
+        db = get_supabase_client()
+        
+        # Get categories with app counts
+        response = db.table("app_categories").select(
+            "*, apps(count)"
+        ).eq("is_active", True).order("display_order").execute()
+        
+        items = []
+        for cat in response.data:
+            items.append(CategoryItem(
+                id=str(cat["id"]),
+                slug=cat["slug"],
+                name=cat["name"],
+                description=cat["description"],
+                icon_url=cat["icon_url"],
+                app_count=cat["apps"][0]["count"] if cat["apps"] else 0,
+            ))
+        
+        return CategoryList(items=items)
