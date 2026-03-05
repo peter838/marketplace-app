@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { Plus, Edit, Trash2, LogOut } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import type { AppSummary } from '../../types'
@@ -51,14 +52,14 @@ export default function AdminDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
           <h1 className="text-2xl font-bold text-gray-900">Admin Dashboard</h1>
           <div className="flex items-center gap-4">
-            <a
-              href="/"
+            <Link
+              to="/"
               className="text-blue-600 hover:text-blue-800"
               target="_blank"
               rel="noopener noreferrer"
             >
               View Marketplace
-            </a>
+            </Link>
             <button
               onClick={logout}
               className="flex items-center gap-2 text-gray-600 hover:text-gray-900"
@@ -79,13 +80,13 @@ export default function AdminDashboard() {
 
         <div className="mb-6 flex justify-between items-center">
           <h2 className="text-lg font-semibold text-gray-900">Apps</h2>
-          <a
-            href="/admin/apps/new"
+          <Link
+            to="/admin/apps/new"
             className="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
           >
             <Plus size={18} />
             Add App
-          </a>
+          </Link>
         </div>
 
         <div className="bg-white shadow overflow-hidden rounded-lg">
@@ -139,13 +140,13 @@ export default function AdminDashboard() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <div className="flex items-center justify-end gap-2">
-                      <a
-                        href={`/admin/apps/${app.slug}/edit`}
+                      <Link
+                        to={`/admin/apps/${app.slug}/edit`}
                         className="text-blue-600 hover:text-blue-900"
                         title="Edit"
                       >
                         <Edit size={18} />
-                      </a>
+                      </Link>
                       <button
                         onClick={() => handleDelete(app.slug)}
                         className="text-red-600 hover:text-red-900"

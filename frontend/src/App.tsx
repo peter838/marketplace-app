@@ -6,6 +6,7 @@ import MarketplacePage from './pages/MarketplacePage'
 import AppDetailPage from './pages/AppDetailPage'
 import LoginPage from './pages/admin/LoginPage'
 import AdminDashboard from './pages/admin/AdminDashboard'
+import AppForm from './pages/admin/AppForm'
 
 function PrivateAdminRoute({ children }: { children: React.ReactNode }) {
   const { isAdmin } = useAuth()
@@ -45,10 +46,18 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/admin/*"
+        path="/admin/apps/new"
         element={
           <PrivateAdminRoute>
-            <AdminDashboard />
+            <AppForm />
+          </PrivateAdminRoute>
+        }
+      />
+      <Route
+        path="/admin/apps/:slug/edit"
+        element={
+          <PrivateAdminRoute>
+            <AppForm />
           </PrivateAdminRoute>
         }
       />
