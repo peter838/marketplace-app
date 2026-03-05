@@ -1,6 +1,6 @@
 import { AppDetail, AppListResponse, CategoryList } from '../types'
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API_BASE = ((import.meta as any).env.VITE_API_URL as string) || 'http://localhost:8000'
 
 async function fetchAPI<T>(url: string): Promise<T> {
   const response = await fetch(`${API_BASE}${url}`)

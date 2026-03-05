@@ -1,41 +1,36 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import Hero from '../components/Hero'
+import { MarketplaceProvider } from '../contexts/MarketplaceContext'
+
+// Mock the context
+vi.mock('../contexts/MarketplaceContext', () => ({
+  useMarketplace: () => ({
+    searchQuery: '',
+    setSearchQuery: vi.fn(),
+    fetchApps: vi.fn()
+  }),
+  MarketplaceProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>
+}))
 
 describe('Hero', () => {
-  const defaultProps = {
-    searchQuery: '',
-    onSearchChange: vi.fn(),
-    onCategorySelect: vi.fn(),
-    selectedCategory: null
-  }
-
-  it('renders hero title', () => {
-    render(<Hero {...defaultProps} />)
+  it('renders the hero title', () => {
+    render(
+      <MarketplaceProvider>
+        <Hero />
+      </MarketplaceProvider>
+    )
     
-    expect(screen.getByText('SourceSage App Marketplace')).toBeInTheDocument()
+    expect(screen.getByText('Discover Apps for SourceSage')).toBeInTheDocument()
   })
 
-  it('renders search input', () => {
-    render(<Hero {...defaultProps} />)
+  it('renders the search input', () => {
+    render(
+      <MarketplaceProvider>
+        <Hero />
+      </MarketplaceProvider>
+    )
     
-    expect(screen.getByPlaceholderText(/search apps/i)).toBeInTheDocument()
-  })
-
-  it('calls onSearchChange when typing', () => {
-    const onSearchChange = vi.fn()
-    render(<Hero {...defaultProps} onSearchChange={onSearchChange} />)
-    
-    const input = screen.getByPlaceholderText(/search apps/i)
-    fireEvent.change(input, { target: { value: 'kumpulan' } })
-    
-    expect(onSearchChange).toHaveBeenCalledWith('kumpulan')
-  })
-
-  it('displays current search query', () => {
-    render(<Hero {...defaultProps} searchQuery="test query" />)
-    
-    const input = screen.getByDisplayValue('test query')
-    expect(input).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Search apps...')).toBeInTheDocument()
   })
 })

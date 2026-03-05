@@ -1,23 +1,21 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import AppCard from '../components/AppCard'
-import type { App } from '../types'
+import type { AppSummary } from '../types'
 
-const mockApp: App = {
+const mockApp: AppSummary = {
   id: '1',
   slug: 'kumpulan',
   name: 'Kumpulan',
-  tagline: 'Group buying for enterprise procurement',
-  category: 'Procurement',
-  developer: 'SourceSage',
-  icon_url: 'https://example.com/icon.png',
-  rating_avg: 4.5,
-  rating_count: 128,
+  short_description: 'Group buying for enterprise procurement',
+  category_name: 'Procurement',
+  developer_name: 'SourceSage',
+  logo_url: 'https://example.com/icon.png',
+  average_rating: 4.5,
+  review_count: 128,
   install_count: 1024,
-  is_published: true,
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z'
+  pricing_type: 'free'
 }
 
 const renderWithRouter = (component: React.ReactNode) => {
@@ -29,20 +27,20 @@ const renderWithRouter = (component: React.ReactNode) => {
 }
 
 describe('AppCard', () => {
-  it('renders app name and tagline', () => {
+  it('renders app name and description', () => {
     renderWithRouter(<AppCard app={mockApp} />)
     
     expect(screen.getByText('Kumpulan')).toBeInTheDocument()
     expect(screen.getByText('Group buying for enterprise procurement')).toBeInTheDocument()
   })
 
-  it('renders category badge', () => {
+  it('renders developer name', () => {
     renderWithRouter(<AppCard app={mockApp} />)
     
-    expect(screen.getByText('Procurement')).toBeInTheDocument()
+    expect(screen.getByText('SourceSage')).toBeInTheDocument()
   })
 
-  it('renders rating with star icon', () => {
+  it('renders rating', () => {
     renderWithRouter(<AppCard app={mockApp} />)
     
     expect(screen.getByText('4.5')).toBeInTheDocument()
@@ -51,7 +49,7 @@ describe('AppCard', () => {
   it('renders install count', () => {
     renderWithRouter(<AppCard app={mockApp} />)
     
-    expect(screen.getByText('1,024 installs')).toBeInTheDocument()
+    expect(screen.getByText('1.0K')).toBeInTheDocument()
   })
 
   it('links to app detail page', () => {
@@ -61,10 +59,10 @@ describe('AppCard', () => {
     expect(link).toHaveAttribute('href', '/apps/kumpulan')
   })
 
-  it('renders placeholder when icon_url is missing', () => {
-    const appWithoutIcon = { ...mockApp, icon_url: undefined }
-    renderWithRouter(<AppCard app={appWithoutIcon} />)
+  it('renders placeholder when logo_url is null', () => {
+    const appWithoutLogo = { ...mockApp, logo_url: null }
+    renderWithRouter(<AppCard app={appWithoutLogo} />)
     
-    expect(screen.getByText('K')).toBeInTheDocument()
+    expect(screen.getByAltText('Kumpulan')).toHaveAttribute('src', 'https://placehold.co/128x128')
   })
 })

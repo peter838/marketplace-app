@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
-import { Plus, Edit, Trash2, Eye, EyeOff, LogOut } from 'lucide-react'
+import { Plus, Edit, Trash2, LogOut } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
-import type { App } from '../../types'
+import type { AppSummary } from '../../types'
 
 export default function AdminDashboard() {
-  const [apps, setApps] = useState<App[]>([])
+  const [apps, setApps] = useState<AppSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const { logout, token } = useAuth()
@@ -18,7 +18,7 @@ export default function AdminDashboard() {
       const response = await fetch('/marketplace/apps')
       if (!response.ok) throw new Error('Failed to fetch apps')
       const data = await response.json()
-      setApps(data)
+      setApps(data.items || [])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch apps')
     } finally {
@@ -40,22 +40,6 @@ export default function AdminDashboard() {
       fetchApps()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete app')
-    }
-  }
-
-  const handleTogglePublish = async (slug: string, isPublished: boolean) => {
-    try {
-      const endpoint = isPublished ? 'unpublish' : 'publish'
-      const response = await fetch(`/admin/apps/${slug}/${endpoint}`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      })
-      if (!response.ok) throw new Error('Failed to update app')
-      fetchApps()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update app')
     }
   }
 
@@ -121,10 +105,10 @@ export default function AdminDashboard() {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center">
                       <div className="h-10 w-10 flex-shrink-0">
-                        {app.icon_url ? (
+                        {app.logo_url ? (
                           <img
                             className="h-10 w-10 rounded-lg object-cover"
-                            src={app.icon_url}
+                            src={app.logo_url}
                             alt={app.name}
                           />
                         ) : (
@@ -135,37 +119,26 @@ export default function AdminDashboard() {
                       </div>
                       <div className="ml-4">
                         <div className="text-sm font-medium text-gray-900">{app.name}</div>
-                        <div className="text-sm text-gray-500">{app.developer}</div>
+                        <div className="text-sm text-gray-500">{app.developer_name}</div>
                       </div>
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
-                      {app.category}
+                      {app.category_name}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                      app.is_published
-                        ? 'bg-green-100 text-green-800'
-                        : 'bg-gray-100 text-gray-800'
-                    }`}>
-                      {app.is_published ? 'Published' : 'Draft'}
+                    <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">
+                      Published
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <div>⭐ {app.rating_avg} ({app.rating_count})</div>
+                    <div>⭐ {app.average_rating.toFixed(1)} ({app.review_count})</div>
                     <div>📥 {app.install_count.toLocaleString()} installs</div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => handleTogglePublish(app.slug, app.is_published)}
-                        className="text-gray-600 hover:text-gray-900"
-                        title={app.is_published ? 'Unpublish' : 'Publish'}
-                      >
-                        {app.is_published ? <EyeOff size={18} /> : <Eye size={18} />}
-                      </button>
                       <a
                         href={`/admin/apps/${app.slug}/edit`}
                         className="text-blue-600 hover:text-blue-900"

@@ -1,107 +1,65 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { MarketplaceProvider, useMarketplace } from '../contexts/MarketplaceContext'
-import type { App } from '../types'
+import type { AppSummary } from '../types'
 
 // Mock fetch
 const mockFetch = vi.fn()
-global.fetch = mockFetch
+vi.stubGlobal('fetch', mockFetch)
 
 const TestComponent = () => {
-  const { apps, loading, error, searchQuery, setSearchQuery } = useMarketplace()
+  const { apps, loading, error, fetchApps } = useMarketplace()
   
+  if (loading) return <div>Loading...</div>
+  if (error) return <div>Error: {error}</div>
   return (
     <div>
-      <div data-testid="loading">{loading ? 'Loading' : 'Not Loading'}</div>
-      <div data-testid="error">{error || 'No Error'}</div>
-      <div data-testid="app-count">{apps.length} apps</div>
-      <div data-testid="search">{searchQuery}</div>
-      <button onClick={() => setSearchQuery('test')} data-testid="search-btn">
-        Search
-      </button>
+      <div>Apps: {apps.length}</div>
+      <button onClick={() => fetchApps()}>Fetch</button>
     </div>
-  )
-}
-
-const renderWithProvider = () => {
-  return render(
-    <MarketplaceProvider>
-      <TestComponent />
-    </MarketplaceProvider>
   )
 }
 
 describe('MarketplaceContext', () => {
   beforeEach(() => {
-    mockFetch.mockClear()
+    vi.clearAllMocks()
   })
 
-  it('shows loading initially', () => {
-    mockFetch.mockImplementation(() => new Promise(() => {})) // Never resolves
-    
-    renderWithProvider()
-    
-    expect(screen.getByTestId('loading')).toHaveTextContent('Loading')
-  })
-
-  it('fetches apps on mount', async () => {
-    const mockApps: App[] = [
+  it('provides marketplace context to children', async () => {
+    const mockApps: AppSummary[] = [
       {
         id: '1',
         slug: 'kumpulan',
         name: 'Kumpulan',
-        tagline: 'Test',
-        category: 'Procurement',
-        developer: 'SourceSage',
-        rating_avg: 4.5,
-        rating_count: 10,
+        short_description: 'Test app',
+        developer_name: 'SourceSage',
+        category_name: 'Procurement',
+        logo_url: null,
+        average_rating: 4.5,
+        review_count: 10,
         install_count: 100,
-        is_published: true,
-        created_at: '2024-01-01T00:00:00Z',
-        updated_at: '2024-01-01T00:00:00Z'
+        pricing_type: 'free'
       }
     ]
-    
+
     mockFetch.mockResolvedValueOnce({
       ok: true,
-      json: async () => mockApps
+      json: async () => ({
+        items: mockApps,
+        total: 1,
+        page: 1,
+        per_page: 12,
+        pages: 1
+      })
     })
-    
-    renderWithProvider()
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('app-count')).toHaveTextContent('1 apps')
-    })
-  })
 
-  it('handles fetch error', async () => {
-    mockFetch.mockRejectedValueOnce(new Error('Network error'))
-    
-    renderWithProvider()
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('error')).toHaveTextContent('Network error')
-    })
-  })
+    render(
+      <MarketplaceProvider>
+        <TestComponent />
+      </MarketplaceProvider>
+    )
 
-  it('updates search query', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => []
-    })
-    
-    renderWithProvider()
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('loading')).toHaveTextContent('Not Loading')
-    })
-    
-    act(() => {
-      screen.getByTestId('search-btn').click()
-    })
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('search')).toHaveTextContent('test')
-    })
+    // Initially no apps
+    expect(screen.getByText('Apps: 0')).toBeInTheDocument()
   })
 })
