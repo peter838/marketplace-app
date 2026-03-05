@@ -1,12 +1,21 @@
 """
 Marketplace Apps Platform - FastAPI on AWS Lambda
 """
+import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from mangum import Mangum
 
 from app.core.config import settings
-from app.api import marketplace
+from app.api import marketplace, admin
+
+# Initialize Sentry if DSN is configured
+if settings.SENTRY_DSN:
+    sentry_sdk.init(
+        dsn=settings.SENTRY_DSN,
+        traces_sample_rate=1.0,
+        profiles_sample_rate=1.0,
+    )
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -27,6 +36,7 @@ app.add_middleware(
 
 # Routers
 app.include_router(marketplace.router)
+app.include_router(admin.router)
 
 
 @app.get("/health")
