@@ -1,7 +1,7 @@
 """Marketplace listing API - for browsing and discovering apps."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, HTTPException
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
@@ -46,7 +46,10 @@ async def get_app(
     service: MarketplaceService = Depends(get_marketplace_service),
 ) -> AppDetail:
     """Get detailed app information by slug."""
-    return await service.get_app_by_slug(slug)
+    try:
+        return await service.get_app_by_slug_async(slug)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/categories", response_model=CategoryList)
