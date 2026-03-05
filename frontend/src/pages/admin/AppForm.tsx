@@ -7,26 +7,26 @@ import type { AppDetail } from '../../types'
 interface AppFormData {
   name: string
   slug: string
-  tagline: string
+  short_description: string
   description: string
-  category: string
-  developer: string
-  icon_url: string
+  category_name: string
+  developer_name: string
+  logo_url: string
   screenshots: string[]
-  integration_guide_url: string
+  documentation_url: string
   is_published: boolean
 }
 
 const initialFormData: AppFormData = {
   name: '',
   slug: '',
-  tagline: '',
+  short_description: '',
   description: '',
-  category: 'Procurement',
-  developer: 'SourceSage',
-  icon_url: '',
+  category_name: 'Procurement',
+  developer_name: 'SourceSage',
+  logo_url: '',
   screenshots: [''],
-  integration_guide_url: '',
+  documentation_url: '',
   is_published: true
 }
 
@@ -55,14 +55,14 @@ export default function AppForm() {
       setFormData({
         name: data.name,
         slug: data.slug,
-        tagline: data.tagline,
-        description: data.description,
-        category: data.category,
-        developer: data.developer,
-        icon_url: data.icon_url || '',
+        short_description: data.short_description || '',
+        description: data.description || '',
+        category_name: data.category_name,
+        developer_name: data.developer_name,
+        logo_url: data.logo_url || '',
         screenshots: data.screenshots?.length ? data.screenshots : [''],
-        integration_guide_url: data.integration_guide_url || '',
-        is_published: data.is_published
+        documentation_url: data.documentation_url || '',
+        is_published: true  // Default since AppDetail doesn't have this field
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch app')
@@ -93,13 +93,13 @@ export default function AppForm() {
       })
 
       if (!response.ok) {
-        const data = await response.json()
-        throw new Error(data.detail || 'Failed to save app')
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.detail || `Failed to ${isEditing ? 'update' : 'create'} app`)
       }
 
       navigate('/admin')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save app')
+      setError(err instanceof Error ? err.message : 'An error occurred')
     } finally {
       setSaving(false)
     }
@@ -137,242 +137,238 @@ export default function AppForm() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <Loader2 className="animate-spin h-8 w-8 text-blue-600" />
+      <div className="flex items-center justify-center min-h-[400px]">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <header className="bg-white shadow">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <button
-            onClick={() => navigate('/admin')}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-900"
-          >
-            <ArrowLeft size={18} />
-            Back to Dashboard
-          </button>
-        </div>
-      </header>
+    <div className="max-w-4xl mx-auto">
+      <div className="mb-6">
+        <button
+          onClick={() => navigate('/admin')}
+          className="flex items-center text-gray-600 hover:text-gray-900"
+        >
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Back to Dashboard
+        </button>
+      </div>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="bg-white shadow rounded-lg p-6">
-          <h1 className="text-2xl font-bold text-gray-900 mb-6">
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+        <div className="px-6 py-4 border-b border-gray-200">
+          <h1 className="text-2xl font-bold text-gray-900">
             {isEditing ? 'Edit App' : 'Create New App'}
           </h1>
+        </div>
 
+        <form onSubmit={handleSubmit} className="p-6 space-y-6">
           {error && (
-            <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
+            <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  App Name *
-                </label>
-                <input
-                  type="text"
-                  name="name"
-                  required
-                  value={formData.name}
-                  onChange={handleChange}
-                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="e.g., Kumpulan"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Slug *
-                </label>
-                <input
-                  type="text"
-                  name="slug"
-                  required
-                  value={formData.slug}
-                  onChange={handleChange}
-                  disabled={isEditing}
-                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
-                  placeholder="e.g., kumpulan"
-                />
-                <p className="mt-1 text-xs text-gray-500">URL-friendly identifier (cannot be changed)</p>
-              </div>
-            </div>
-
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Tagline *
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                App Name *
               </label>
               <input
                 type="text"
-                name="tagline"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
                 required
-                value={formData.tagline}
-                onChange={handleChange}
-                className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                placeholder="e.g., Group buying for enterprise procurement"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                placeholder="e.g., Kumpulan"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Description (Markdown supported)
-              </label>
-              <textarea
-                name="description"
-                rows={6}
-                value={formData.description}
-                onChange={handleChange}
-                className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                placeholder="# App Name\n\nDescribe your app here..."
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Category *
-                </label>
-                <select
-                  name="category"
-                  required
-                  value={formData.category}
-                  onChange={handleChange}
-                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <option value="Procurement">Procurement</option>
-                  <option value="Analytics">Analytics</option>
-                  <option value="Finance">Finance</option>
-                  <option value="Logistics">Logistics</option>
-                  <option value="HR">HR</option>
-                  <option value="Productivity">Productivity</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Developer *
-                </label>
-                <input
-                  type="text"
-                  name="developer"
-                  required
-                  value={formData.developer}
-                  onChange={handleChange}
-                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="e.g., SourceSage"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Icon URL
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Slug *
               </label>
               <input
-                type="url"
-                name="icon_url"
-                value={formData.icon_url}
+                type="text"
+                name="slug"
+                value={formData.slug}
                 onChange={handleChange}
-                className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                placeholder="https://example.com/icon.png"
+                required
+                pattern="[a-z0-9-]+"
+                disabled={isEditing}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
+                placeholder="e.g., kumpulan"
               />
+              <p className="mt-1 text-sm text-gray-500">
+                URL-friendly identifier (lowercase letters, numbers, hyphens only)
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Short Description *
+            </label>
+            <input
+              type="text"
+              name="short_description"
+              value={formData.short_description}
+              onChange={handleChange}
+              required
+              maxLength={200}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="Brief description for app cards (max 200 chars)"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Full Description
+            </label>
+            <textarea
+              name="description"
+              value={formData.description}
+              onChange={handleChange}
+              rows={6}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="Detailed description (supports Markdown)"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Category *
+              </label>
+              <select
+                name="category_name"
+                value={formData.category_name}
+                onChange={handleChange}
+                required
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              >
+                <option value="Procurement">Procurement</option>
+                <option value="Analytics">Analytics</option>
+                <option value="Finance">Finance</option>
+                <option value="Logistics">Logistics</option>
+                <option value="Productivity">Productivity</option>
+              </select>
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Screenshots
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Developer Name *
               </label>
+              <input
+                type="text"
+                name="developer_name"
+                value={formData.developer_name}
+                onChange={handleChange}
+                required
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                placeholder="e.g., SourceSage"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Logo URL
+            </label>
+            <input
+              type="url"
+              name="logo_url"
+              value={formData.logo_url}
+              onChange={handleChange}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="https://example.com/logo.png"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Screenshots
+            </label>
+            <div className="space-y-3">
               {formData.screenshots.map((screenshot, index) => (
-                <div key={index} className="flex gap-2 mb-2">
+                <div key={index} className="flex gap-2">
                   <input
                     type="url"
                     value={screenshot}
                     onChange={(e) => handleScreenshotChange(index, e.target.value)}
-                    className="flex-1 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
+                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     placeholder="https://example.com/screenshot.png"
                   />
-                  <button
-                    type="button"
-                    onClick={() => removeScreenshot(index)}
-                    className="px-3 py-2 text-red-600 hover:text-red-800 border border-red-200 rounded-md hover:bg-red-50"
-                  >
-                    Remove
-                  </button>
+                  {formData.screenshots.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeScreenshot(index)}
+                      className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-lg"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
               ))}
               <button
                 type="button"
                 onClick={addScreenshot}
-                className="text-sm text-blue-600 hover:text-blue-800"
+                className="text-sm text-blue-600 hover:text-blue-700"
               >
                 + Add Screenshot
               </button>
             </div>
+          </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Integration Guide URL
-              </label>
-              <input
-                type="url"
-                name="integration_guide_url"
-                value={formData.integration_guide_url}
-                onChange={handleChange}
-                className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                placeholder="https://docs.example.com/integration"
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Documentation URL
+            </label>
+            <input
+              type="url"
+              name="documentation_url"
+              value={formData.documentation_url}
+              onChange={handleChange}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              placeholder="https://docs.example.com"
+            />
+          </div>
 
-            <div className="flex items-center">
-              <input
-                type="checkbox"
-                name="is_published"
-                id="is_published"
-                checked={formData.is_published}
-                onChange={handleChange}
-                className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-              />
-              <label htmlFor="is_published" className="ml-2 block text-sm text-gray-900">
-                Published (visible in marketplace)
-              </label>
-            </div>
+          <div className="flex items-center">
+            <input
+              type="checkbox"
+              name="is_published"
+              id="is_published"
+              checked={formData.is_published}
+              onChange={(e) => setFormData(prev => ({ ...prev, is_published: e.target.checked }))}
+              className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+            />
+            <label htmlFor="is_published" className="ml-2 text-sm font-medium text-gray-700">
+              Published (visible in marketplace)
+            </label>
+          </div>
 
-            <div className="flex justify-end gap-4 pt-4 border-t">
-              <button
-                type="button"
-                onClick={() => navigate('/admin')}
-                className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
-              >
-                {saving ? (
-                  <>
-                    <Loader2 className="animate-spin" size={18} />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <Save size={18} />
-                    {isEditing ? 'Update App' : 'Create App'}
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-        </div>
-      </main>
+          <div className="flex justify-end gap-4 pt-4 border-t border-gray-200">
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              className="px-6 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex items-center px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              <Save className="w-4 h-4 mr-2" />
+              {isEditing ? 'Update App' : 'Create App'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   )
 }
