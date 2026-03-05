@@ -2,7 +2,7 @@ import { AppDetail, AppListResponse, CategoryList } from '../types'
 
 // Use relative URL for same-origin requests (works with Vercel rewrites)
 // In development, use localhost:8000
-const API_BASE = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : '/api')
+const API_BASE = (import.meta.env as any).VITE_API_URL || ((import.meta as any).env.DEV ? 'http://localhost:8000' : '/api')
 
 async function fetchAPI<T>(url: string): Promise<T> {
   const response = await fetch(`${API_BASE}${url}`)
