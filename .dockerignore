@@ -1,0 +1,56 @@
+# Dependencies
+node_modules
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+
+# Build outputs
+dist
+build
+*.egg-info
+.eggs
+
+# Testing
+.coverage
+.pytest_cache
+htmlcov
+.tox
+.nox
+
+# IDE
+.idea
+.vscode
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Git
+.git
+.gitignore
+
+# Logs
+*.log
+logs
+
+# Documentation
+*.md
+!README.md
+
+# CI/CD
+.github
+.pre-commit-config.yaml
+
+# Misc
+*.bak
+*.tmp
+.cache
