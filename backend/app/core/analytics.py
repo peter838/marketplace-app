@@ -1,284 +1,457 @@
 """
-Analytics and tracking module for the marketplace platform.
-Tracks user interactions, app performance, and business metrics.
+Analytics and Monitoring Module
+Tracks app usage, performance metrics, and user behavior
 """
-import json
 import time
+import json
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
+from typing import Any, Dict, List, Optional, Callable
+from dataclasses import dataclass, asdict
 from functools import wraps
+from collections import defaultdict
+import asyncio
+from contextvars import ContextVar
 
 from app.core.config import settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Context variable for request tracking
+request_context: ContextVar[Dict[str, Any]] = ContextVar('request_context', default={})
 
-class AnalyticsEvent:
-    """Represents a single analytics event."""
-    
-    def __init__(
-        self,
-        event_type: str,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        properties: Optional[Dict[str, Any]] = None,
-        timestamp: Optional[datetime] = None
-    ):
-        self.event_type = event_type
-        self.user_id = user_id
-        self.session_id = session_id
-        self.properties = properties or {}
-        self.timestamp = timestamp or datetime.utcnow()
+
+@dataclass
+class AppEvent:
+    """Application event for analytics"""
+    event_type: str
+    app_slug: Optional[str]
+    user_id: Optional[str]
+    session_id: Optional[str]
+    metadata: Dict[str, Any]
+    timestamp: datetime
     
     def to_dict(self) -> Dict[str, Any]:
         return {
-            'event_type': self.event_type,
-            'user_id': self.user_id,
-            'session_id': self.session_id,
-            'properties': self.properties,
-            'timestamp': self.timestamp.isoformat(),
+            "event_type": self.event_type,
+            "app_slug": self.app_slug,
+            "user_id": self.user_id,
+            "session_id": self.session_id,
+            "metadata": self.metadata,
+            "timestamp": self.timestamp.isoformat(),
         }
 
 
-class AnalyticsTracker:
-    """Tracks analytics events with buffering and batching."""
+@dataclass
+class PerformanceMetric:
+    """Performance metric data"""
+    metric_name: str
+    value: float
+    unit: str
+    labels: Dict[str, str]
+    timestamp: datetime
     
-    def __init__(self, buffer_size: int = 100, flush_interval: int = 60):
-        self.buffer_size = buffer_size
-        self.flush_interval = flush_interval
-        self.buffer: List[AnalyticsEvent] = []
-        self.last_flush = time.time()
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "metric_name": self.metric_name,
+            "value": self.value,
+            "unit": self.unit,
+            "labels": self.labels,
+            "timestamp": self.timestamp.isoformat(),
+        }
+
+
+class AnalyticsBuffer:
+    """
+    Buffer for analytics events with batch processing
+    Reduces database writes by batching events
+    """
     
-    def track(
+    def __init__(
         self,
-        event_type: str,
-        user_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        **properties
-    ) -> None:
-        """Track an analytics event."""
-        event = AnalyticsEvent(
-            event_type=event_type,
-            user_id=user_id,
-            session_id=session_id,
-            properties=properties
-        )
+        max_size: int = 100,
+        flush_interval: float = 30.0,
+        max_retries: int = 3
+    ):
+        self.max_size = max_size
+        self.flush_interval = flush_interval
+        self.max_retries = max_retries
         
-        self.buffer.append(event)
+        self._events: List[AppEvent] = []
+        self._metrics: List[PerformanceMetric] = []
+        self._lock = asyncio.Lock()
+        self._flush_task: Optional[asyncio.Task] = None
+        self._running = False
         
-        # Flush if buffer is full or interval has passed
-        if (len(self.buffer) >= self.buffer_size or 
-            time.time() - self.last_flush >= self.flush_interval):
-            self.flush()
+    async def start(self):
+        """Start the background flush task"""
+        self._running = True
+        self._flush_task = asyncio.create_task(self._flush_loop())
+        logger.info("Analytics buffer started")
     
-    def flush(self) -> None:
-        """Flush buffered events to storage/analytics service."""
-        if not self.buffer:
+    async def stop(self):
+        """Stop the buffer and flush remaining events"""
+        self._running = False
+        
+        if self._flush_task:
+            self._flush_task.cancel()
+            try:
+                await self._flush_task
+            except asyncio.CancelledError:
+                pass
+        
+        # Final flush
+        await self.flush()
+        logger.info("Analytics buffer stopped")
+    
+    async def _flush_loop(self):
+        """Background task to periodically flush events"""
+        while self._running:
+            try:
+                await asyncio.sleep(self.flush_interval)
+                await self.flush()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error("Error in analytics flush loop", error=str(e))
+    
+    async def add_event(self, event: AppEvent):
+        """Add an event to the buffer"""
+        async with self._lock:
+            self._events.append(event)
+            
+            if len(self._events) >= self.max_size:
+                asyncio.create_task(self.flush())
+    
+    async def add_metric(self, metric: PerformanceMetric):
+        """Add a metric to the buffer"""
+        async with self._lock:
+            self._metrics.append(metric)
+            
+            if len(self._metrics) >= self.max_size:
+                asyncio.create_task(self.flush())
+    
+    async def flush(self):
+        """Flush all buffered events and metrics to storage"""
+        async with self._lock:
+            events_to_flush = self._events.copy()
+            metrics_to_flush = self._metrics.copy()
+            self._events.clear()
+            self._metrics.clear()
+        
+        if not events_to_flush and not metrics_to_flush:
             return
         
-        events = self.buffer.copy()
-        self.buffer = []
-        self.last_flush = time.time()
+        # Retry logic for failed writes
+        for attempt in range(self.max_retries):
+            try:
+                await self._write_to_storage(events_to_flush, metrics_to_flush)
+                logger.debug(
+                    f"Flushed {len(events_to_flush)} events and {len(metrics_to_flush)} metrics"
+                )
+                return
+            except Exception as e:
+                if attempt == self.max_retries - 1:
+                    logger.error(
+                        f"Failed to flush analytics after {self.max_retries} attempts",
+                        error=str(e),
+                        events_count=len(events_to_flush),
+                        metrics_count=len(metrics_to_flush)
+                    )
+                else:
+                    await asyncio.sleep(0.5 * (2 ** attempt))  # Exponential backoff
+    
+    async def _write_to_storage(
+        self,
+        events: List[AppEvent],
+        metrics: List[PerformanceMetric]
+    ):
+        """Write events and metrics to storage (Supabase)"""
+        if not settings.ENABLE_ANALYTICS:
+            return
         
-        # Log events (in production, send to analytics service)
-        for event in events:
-            logger.info(
-                'analytics_event',
-                event_type=event.event_type,
-                user_id=event.user_id,
-                session_id=event.session_id,
-                properties=event.properties,
-            )
-        
-        # TODO: Send to analytics service (e.g., Segment, Mixpanel, Amplitude)
-        # await send_to_analytics_service(events)
+        try:
+            from app.db.supabase import get_supabase_client
+            client = get_supabase_client()
+            
+            # Write events
+            if events:
+                events_data = [e.to_dict() for e in events]
+                client.table("app_events").insert(events_data).execute()
+            
+            # Write metrics
+            if metrics:
+                metrics_data = [m.to_dict() for m in metrics]
+                client.table("performance_metrics").insert(metrics_data).execute()
+                
+        except Exception as e:
+            logger.error("Failed to write analytics to storage", error=str(e))
+            raise
 
 
-# Global analytics tracker instance
-analytics = AnalyticsTracker()
+# Global analytics buffer instance
+_analytics_buffer: Optional[AnalyticsBuffer] = None
 
 
-# Predefined event types
-class EventTypes:
-    """Standard analytics event types."""
+async def get_analytics_buffer() -> AnalyticsBuffer:
+    """Get or create the global analytics buffer"""
+    global _analytics_buffer
     
-    # App interactions
-    APP_VIEWED = 'app_viewed'
-    APP_INSTALLED = 'app_installed'
-    APP_UNINSTALLED = 'app_uninstalled'
-    APP_RATED = 'app_rated'
-    APP_REVIEWED = 'app_reviewed'
+    if _analytics_buffer is None:
+        _analytics_buffer = AnalyticsBuffer()
+        await _analytics_buffer.start()
     
-    # Search
-    SEARCH_PERFORMED = 'search_performed'
-    SEARCH_RESULT_CLICKED = 'search_result_clicked'
-    
-    # Category
-    CATEGORY_VIEWED = 'category_viewed'
-    CATEGORY_FILTERED = 'category_filtered'
-    
-    # User actions
-    USER_REGISTERED = 'user_registered'
-    USER_LOGGED_IN = 'user_logged_in'
-    USER_LOGGED_OUT = 'user_logged_out'
-    
-    # Admin actions
-    APP_CREATED = 'app_created'
-    APP_UPDATED = 'app_updated'
-    APP_PUBLISHED = 'app_published'
-    APP_UNPUBLISHED = 'app_unpublished'
-    
-    # Performance
-    PAGE_LOAD_TIME = 'page_load_time'
-    API_RESPONSE_TIME = 'api_response_time'
-    ERROR_OCCURRED = 'error_occurred'
+    return _analytics_buffer
 
 
-def track_event(event_type: str, **properties):
-    """Decorator to track function calls as analytics events."""
-    def decorator(func):
+async def stop_analytics():
+    """Stop the analytics buffer"""
+    global _analytics_buffer
+    
+    if _analytics_buffer:
+        await _analytics_buffer.stop()
+        _analytics_buffer = None
+
+
+# Event tracking functions
+async def track_event(
+    event_type: str,
+    app_slug: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None
+):
+    """Track an application event"""
+    if not settings.ENABLE_ANALYTICS:
+        return
+    
+    ctx = request_context.get()
+    
+    event = AppEvent(
+        event_type=event_type,
+        app_slug=app_slug,
+        user_id=ctx.get("user_id"),
+        session_id=ctx.get("session_id"),
+        metadata=metadata or {},
+        timestamp=datetime.utcnow()
+    )
+    
+    buffer = await get_analytics_buffer()
+    await buffer.add_event(event)
+
+
+async def track_metric(
+    metric_name: str,
+    value: float,
+    unit: str = "count",
+    labels: Optional[Dict[str, str]] = None
+):
+    """Track a performance metric"""
+    if not settings.ENABLE_ANALYTICS:
+        return
+    
+    metric = PerformanceMetric(
+        metric_name=metric_name,
+        value=value,
+        unit=unit,
+        labels=labels or {},
+        timestamp=datetime.utcnow()
+    )
+    
+    buffer = await get_analytics_buffer()
+    await buffer.add_metric(metric)
+
+
+# Decorator for tracking function execution
+def track_execution(
+    metric_name: str,
+    track_args: bool = False,
+    track_result: bool = False
+):
+    """Decorator to track function execution time and success"""
+    def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def async_wrapper(*args, **kwargs):
-            result = await func(*args, **kwargs)
-            analytics.track(
-                event_type=event_type,
-                properties={
-                    'function': func.__name__,
-                    'module': func.__module__,
-                    **properties
+            start_time = time.time()
+            success = True
+            
+            try:
+                result = await func(*args, **kwargs)
+                return result
+            except Exception as e:
+                success = False
+                raise
+            finally:
+                duration_ms = (time.time() - start_time) * 1000
+                
+                metadata = {
+                    "function": func.__name__,
+                    "module": func.__module__,
+                    "success": success,
+                    "duration_ms": duration_ms,
                 }
-            )
-            return result
+                
+                if track_args:
+                    metadata["args_count"] = len(args)
+                    metadata["kwargs_keys"] = list(kwargs.keys())
+                
+                asyncio.create_task(track_metric(
+                    metric_name,
+                    duration_ms,
+                    "milliseconds",
+                    metadata
+                ))
         
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
-            result = func(*args, **kwargs)
-            analytics.track(
-                event_type=event_type,
-                properties={
-                    'function': func.__name__,
-                    'module': func.__module__,
-                    **properties
+            start_time = time.time()
+            success = True
+            
+            try:
+                result = func(*args, **kwargs)
+                return result
+            except Exception as e:
+                success = False
+                raise
+            finally:
+                duration_ms = (time.time() - start_time) * 1000
+                
+                metadata = {
+                    "function": func.__name__,
+                    "module": func.__module__,
+                    "success": success,
+                    "duration_ms": duration_ms,
                 }
-            )
-            return result
+                
+                if track_args:
+                    metadata["args_count"] = len(args)
+                    metadata["kwargs_keys"] = list(kwargs.keys())
+                
+                asyncio.create_task(track_metric(
+                    metric_name,
+                    duration_ms,
+                    "milliseconds",
+                    metadata
+                ))
         
-        return async_wrapper if func.__code__.co_flags & 0x80 else sync_wrapper
+        return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
     return decorator
 
 
-class MetricsCollector:
-    """Collects and aggregates metrics for monitoring."""
-    
-    def __init__(self):
-        self.metrics: Dict[str, List[float]] = {}
-        self.counters: Dict[str, int] = {}
-    
-    def record(self, metric_name: str, value: float) -> None:
-        """Record a metric value."""
-        if metric_name not in self.metrics:
-            self.metrics[metric_name] = []
-        self.metrics[metric_name].append(value)
-    
-    def increment(self, counter_name: str, amount: int = 1) -> None:
-        """Increment a counter."""
-        self.counters[counter_name] = self.counters.get(counter_name, 0) + amount
-    
-    def get_stats(self, metric_name: str) -> Dict[str, float]:
-        """Get statistics for a metric."""
-        values = self.metrics.get(metric_name, [])
-        if not values:
-            return {}
-        
-        return {
-            'count': len(values),
-            'min': min(values),
-            'max': max(values),
-            'avg': sum(values) / len(values),
-            'p95': sorted(values)[int(len(values) * 0.95)] if len(values) > 20 else max(values),
-        }
-    
-    def get_counter(self, counter_name: str) -> int:
-        """Get counter value."""
-        return self.counters.get(counter_name, 0)
-    
-    def reset(self) -> None:
-        """Reset all metrics."""
-        self.metrics = {}
-        self.counters = {}
-
-
-# Global metrics collector
-metrics = MetricsCollector()
-
-
-class PerformanceMonitor:
-    """Monitor API and page performance."""
+# App-specific analytics
+class AppAnalytics:
+    """Analytics helper for app-related events"""
     
     @staticmethod
-    def time_api_call(endpoint: str):
-        """Context manager to time API calls."""
-        class Timer:
-            def __enter__(self):
-                self.start = time.time()
-                return self
-            
-            def __exit__(self, *args):
-                duration = (time.time() - self.start) * 1000  # Convert to ms
-                metrics.record(f'api_{endpoint}_duration_ms', duration)
-                analytics.track(
-                    EventTypes.API_RESPONSE_TIME,
-                    endpoint=endpoint,
-                    duration_ms=duration
-                )
-        
-        return Timer()
+    async def track_view(app_slug: str, source: Optional[str] = None):
+        """Track app page view"""
+        await track_event(
+            "app_view",
+            app_slug,
+            {"source": source or "direct"}
+        )
     
     @staticmethod
-    def track_page_load(page: str, load_time_ms: float) -> None:
-        """Track page load time."""
-        metrics.record(f'page_{page}_load_ms', load_time_ms)
-        analytics.track(
-            EventTypes.PAGE_LOAD_TIME,
-            page=page,
-            load_time_ms=load_time_ms
+    async def track_install(app_slug: str, user_id: Optional[str] = None):
+        """Track app installation"""
+        await track_event(
+            "app_install",
+            app_slug,
+            {"user_id": user_id}
+        )
+    
+    @staticmethod
+    async def track_search(query: str, results_count: int):
+        """Track search query"""
+        await track_event(
+            "search",
+            None,
+            {
+                "query": query,
+                "results_count": results_count,
+                "query_length": len(query)
+            }
+        )
+    
+    @staticmethod
+    async def track_category_view(category_slug: str):
+        """Track category filter usage"""
+        await track_event(
+            "category_view",
+            None,
+            {"category": category_slug}
+        )
+    
+    @staticmethod
+    async def track_sort_usage(sort_option: str):
+        """Track sort option usage"""
+        await track_event(
+            "sort_usage",
+            None,
+            {"sort_by": sort_option}
         )
 
 
-# Business metrics helpers
-def track_app_installation(app_id: str, user_id: str, source: str = 'marketplace') -> None:
-    """Track app installation."""
-    analytics.track(
-        EventTypes.APP_INSTALLED,
-        user_id=user_id,
-        properties={
-            'app_id': app_id,
-            'source': source,
+# Performance monitoring
+class PerformanceMonitor:
+    """Monitor application performance metrics"""
+    
+    def __init__(self):
+        self._request_times: List[float] = []
+        self._error_counts: Dict[str, int] = defaultdict(int)
+        self._request_counts: Dict[str, int] = defaultdict(int)
+    
+    def record_request(self, endpoint: str, duration_ms: float, status_code: int):
+        """Record API request metrics"""
+        self._request_times.append(duration_ms)
+        self._request_counts[endpoint] += 1
+        
+        if status_code >= 400:
+            self._error_counts[f"{endpoint}:{status_code}"] += 1
+        
+        # Keep only last 1000 request times
+        if len(self._request_times) > 1000:
+            self._request_times.pop(0)
+        
+        # Track metric asynchronously
+        asyncio.create_task(track_metric(
+            "api_request_duration",
+            duration_ms,
+            "milliseconds",
+            {"endpoint": endpoint, "status_code": str(status_code)}
+        ))
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get performance statistics"""
+        if not self._request_times:
+            return {
+                "avg_response_time_ms": 0,
+                "p95_response_time_ms": 0,
+                "p99_response_time_ms": 0,
+                "total_requests": sum(self._request_counts.values()),
+                "error_rate": 0,
+            }
+        
+        sorted_times = sorted(self._request_times)
+        total_requests = sum(self._request_counts.values())
+        total_errors = sum(self._error_counts.values())
+        
+        return {
+            "avg_response_time_ms": round(sum(sorted_times) / len(sorted_times), 2),
+            "p95_response_time_ms": round(sorted_times[int(len(sorted_times) * 0.95)], 2),
+            "p99_response_time_ms": round(sorted_times[int(len(sorted_times) * 0.99)], 2),
+            "total_requests": total_requests,
+            "error_rate": round(total_errors / total_requests * 100, 2) if total_requests > 0 else 0,
+            "top_endpoints": dict(sorted(
+                self._request_counts.items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:10]),
         }
-    )
 
 
-def track_search(query: str, results_count: int, user_id: Optional[str] = None) -> None:
-    """Track search query."""
-    analytics.track(
-        EventTypes.SEARCH_PERFORMED,
-        user_id=user_id,
-        properties={
-            'query': query,
-            'results_count': results_count,
-            'has_results': results_count > 0,
-        }
-    )
+# Global performance monitor
+_performance_monitor = PerformanceMonitor()
 
 
-def track_app_view(app_id: str, user_id: Optional[str] = None, source: str = 'direct') -> None:
-    """Track app page view."""
-    analytics.track(
-        EventTypes.APP_VIEWED,
-        user_id=user_id,
-        properties={
-            'app_id': app_id,
-            'source': source,
-        }
-    )
+def get_performance_monitor() -> PerformanceMonitor:
+    """Get the global performance monitor"""
+    return _performance_monitor

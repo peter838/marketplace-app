@@ -5,7 +5,7 @@
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#0f172a",
+  "theme_color": "#2563eb",
   "orientation": "portrait-primary",
   "scope": "/",
   "icons": [
@@ -61,25 +61,23 @@
   "categories": ["business", "productivity", "shopping"],
   "screenshots": [
     {
-      "src": "/screenshots/marketplace-desktop.png",
+      "src": "/screenshot-wide.png",
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide"
     },
     {
-      "src": "/screenshots/marketplace-mobile.png",
+      "src": "/screenshot-narrow.png",
       "sizes": "750x1334",
       "type": "image/png",
       "form_factor": "narrow"
     }
   ],
-  "related_applications": [],
-  "prefer_related_applications": false,
   "shortcuts": [
     {
       "name": "Browse Apps",
       "short_name": "Browse",
-      "description": "Browse all available apps",
+      "description": "View all available apps",
       "url": "/",
       "icons": [{ "src": "/icon-96x96.png", "sizes": "96x96" }]
     },
@@ -90,5 +88,7 @@
       "url": "/admin",
       "icons": [{ "src": "/icon-96x96.png", "sizes": "96x96" }]
     }
-  ]
+  ],
+  "related_applications": [],
+  "prefer_related_applications": false
 }

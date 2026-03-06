@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, RefObject } from 'react'
+import { useState, useEffect, useRef, RefObject } from 'react'
 
 interface UseIntersectionObserverOptions {
   threshold?: number | number[]
@@ -9,7 +9,19 @@ interface UseIntersectionObserverOptions {
 
 /**
  * Custom hook for Intersection Observer API
- * Useful for lazy loading images and infinite scroll
+ * Useful for lazy loading, infinite scroll, and animations
+ * 
+ * @param options - IntersectionObserver options
+ * @returns [ref, isIntersecting, entry] tuple
+ * 
+ * @example
+ * const [ref, isVisible] = useIntersectionObserver({ threshold: 0.5 })
+ * 
+ * return (
+ *   <div ref={ref}>
+ *     {isVisible && <ExpensiveComponent />}
+ *   </div>
+ * )
  */
 export function useIntersectionObserver<T extends Element = HTMLDivElement>(
   options: UseIntersectionObserverOptions = {}
@@ -26,9 +38,10 @@ export function useIntersectionObserver<T extends Element = HTMLDivElement>(
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        setEntry(entry)
         setIsIntersecting(entry.isIntersecting)
-        if (triggerOnce && entry.isIntersecting) {
+        setEntry(entry)
+        
+        if (entry.isIntersecting && triggerOnce) {
           observer.unobserve(element)
         }
       },
@@ -36,8 +49,49 @@ export function useIntersectionObserver<T extends Element = HTMLDivElement>(
     )
 
     observer.observe(element)
-    return () => observer.disconnect()
+
+    return () => {
+      observer.disconnect()
+    }
   }, [threshold, root, rootMargin, triggerOnce])
 
   return [ref, isIntersecting, entry]
+}
+
+/**
+ * Hook for infinite scroll functionality
+ * 
+ * @param callback - Function to call when bottom is reached
+ * @param options - Additional options
+ * @returns ref to attach to the trigger element
+ * 
+ * @example
+ * const loadMoreRef = useInfiniteScroll(() => {
+ *   fetchNextPage()
+ * })
+ * 
+ * return (
+ *   <>
+ *     {items.map(item => <Item key={item.id} {...item} />)}
+ *     <div ref={loadMoreRef} />
+ *   </>
+ * )
+ */
+export function useInfiniteScroll<T extends Element = HTMLDivElement>(
+  callback: () => void,
+  options: { hasMore?: boolean; isLoading?: boolean; rootMargin?: string } = {}
+): RefObject<T> {
+  const { hasMore = true, isLoading = false, rootMargin = '100px' } = options
+  const [ref, isIntersecting] = useIntersectionObserver<T>({
+    rootMargin,
+    threshold: 0,
+  })
+
+  useEffect(() => {
+    if (isIntersecting && hasMore && !isLoading) {
+      callback()
+    }
+  }, [isIntersecting, hasMore, isLoading, callback])
+
+  return ref
 }
