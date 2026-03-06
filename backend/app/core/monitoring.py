@@ -1,146 +1,312 @@
-"""Monitoring and metrics collection."""
+"""
+Application monitoring and alerting system.
+Tracks metrics, health checks, and sends alerts when thresholds are exceeded.
+"""
 import time
-from contextlib import contextmanager
-from typing import Dict, Optional, Callable
+import asyncio
+from typing import Dict, Any, Optional, List, Callable
 from dataclasses import dataclass, field
-from collections import defaultdict
-import threading
+from datetime import datetime, timedelta
+from enum import Enum
+from collections import deque
+import functools
 
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 
+class AlertSeverity(str, Enum):
+    """Alert severity levels."""
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+    CRITICAL = "critical"
+
+
 @dataclass
-class Metric:
-    name: str
-    value: float
+class MetricPoint:
+    """A single metric data point."""
     timestamp: float
-    tags: Dict[str, str] = field(default_factory=dict)
+    value: float
+    labels: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Alert:
+    """Alert configuration and state."""
+    name: str
+    severity: AlertSeverity
+    condition: Callable[[float], bool]
+    message: str
+    cooldown_minutes: int = 15
+    last_triggered: Optional[datetime] = None
+    trigger_count: int = 0
 
 
 class MetricsCollector:
-    """In-memory metrics collector with Prometheus-style export."""
+    """
+    Collects and stores application metrics.
+    Uses circular buffers to limit memory usage.
+    """
     
-    def __init__(self):
-        self._counters: Dict[str, float] = defaultdict(float)
+    def __init__(self, max_points: int = 10000):
+        self.max_points = max_points
+        self._metrics: Dict[str, deque] = {}
+        self._counters: Dict[str, float] = {}
         self._gauges: Dict[str, float] = {}
-        self._histograms: Dict[str, list] = defaultdict(list)
-        self._lock = threading.Lock()
     
-    def increment(self, name: str, value: float = 1.0, tags: Optional[Dict[str, str]] = None):
+    def record(self, name: str, value: float, labels: Optional[Dict[str, str]] = None):
+        """Record a metric value."""
+        if name not in self._metrics:
+            self._metrics[name] = deque(maxlen=self.max_points)
+        
+        point = MetricPoint(
+            timestamp=time.time(),
+            value=value,
+            labels=labels or {},
+        )
+        self._metrics[name].append(point)
+    
+    def increment(self, name: str, value: float = 1.0, labels: Optional[Dict[str, str]] = None):
         """Increment a counter metric."""
-        with self._lock:
-            key = self._format_key(name, tags)
-            self._counters[key] += value
+        key = f"{name}:{self._labels_key(labels)}"
+        self._counters[key] = self._counters.get(key, 0) + value
+        self.record(name, self._counters[key], labels)
     
-    def gauge(self, name: str, value: float, tags: Optional[Dict[str, str]] = None):
+    def gauge(self, name: str, value: float, labels: Optional[Dict[str, str]] = None):
         """Set a gauge metric."""
-        with self._lock:
-            key = self._format_key(name, tags)
-            self._gauges[key] = value
+        key = f"{name}:{self._labels_key(labels)}"
+        self._gauges[key] = value
+        self.record(name, value, labels)
     
-    def histogram(self, name: str, value: float, tags: Optional[Dict[str, str]] = None):
-        """Record a histogram observation."""
-        with self._lock:
-            key = self._format_key(name, tags)
-            self._histograms[key].append(value)
-            # Keep only last 1000 values
-            if len(self._histograms[key]) > 1000:
-                self._histograms[key] = self._histograms[key][-1000:]
+    def _labels_key(self, labels: Optional[Dict[str, str]]) -> str:
+        """Convert labels dict to string key."""
+        if not labels:
+            return ""
+        return ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
     
-    def _format_key(self, name: str, tags: Optional[Dict[str, str]]) -> str:
-        if not tags:
-            return name
-        tag_str = ",".join(f"{k}=\x27{v}\x27" for k, v in sorted(tags.items()))
-        return f"{name}{{{tag_str}}}"
-    
-    def export_prometheus(self) -> str:
-        """Export metrics in Prometheus format."""
-        lines = []
+    def get_stats(
+        self,
+        name: str,
+        duration_seconds: int = 300,
+    ) -> Optional[Dict[str, Any]]:
+        """Get statistics for a metric over a time period."""
+        if name not in self._metrics:
+            return None
         
-        with self._lock:
-            # Counters
-            for key, value in self._counters.items():
-                lines.append(f"# TYPE {key.split(\x27{\x27)[0]} counter")
-                lines.append(f"{key} {value}")
-            
-            # Gauges
-            for key, value in self._gauges.items():
-                lines.append(f"# TYPE {key.split(\x27{\x27)[0]} gauge")
-                lines.append(f"{key} {value}")
-            
-            # Histograms
-            for key, values in self._histograms.items():
-                if values:
-                    lines.append(f"# TYPE {key.split(\x27{\x27)[0]} histogram")
-                    lines.append(f"{key}_count {len(values)}")
-                    lines.append(f"{key}_sum {sum(values)}")
-                    lines.append(f"{key}_avg {sum(values)/len(values):.2f}")
+        cutoff = time.time() - duration_seconds
+        points = [p for p in self._metrics[name] if p.timestamp >= cutoff]
         
-        return "\n".join(lines)
-
-
-# Global metrics collector
-metrics = MetricsCollector()
-
-
-@contextmanager
-def timed(metric_name: str, tags: Optional[Dict[str, str]] = None):
-    """Context manager to time operations."""
-    start = time.time()
-    try:
-        yield
-    finally:
-        duration = time.time() - start
-        metrics.histogram(metric_name, duration, tags)
-
-
-def track_api_call(endpoint: str, method: str, status_code: int, duration: float):
-    """Track API call metrics."""
-    tags = {"endpoint": endpoint, "method": method, "status": str(status_code)}
-    metrics.increment("api_calls_total", 1, tags)
-    metrics.histogram("api_request_duration_seconds", duration, tags)
-
-
-def track_db_query(operation: str, table: str, duration: float):
-    """Track database query metrics."""
-    tags = {"operation": operation, "table": table}
-    metrics.increment("db_queries_total", 1, tags)
-    metrics.histogram("db_query_duration_seconds", duration, tags)
-
-
-def track_cache_hit(cache_type: str = "memory"):
-    """Track cache hit."""
-    metrics.increment("cache_hits_total", 1, {"type": cache_type})
-
-
-def track_cache_miss(cache_type: str = "memory"):
-    """Track cache miss."""
-    metrics.increment("cache_misses_total", 1, {"type": cache_type})
+        if not points:
+            return None
+        
+        values = [p.value for p in points]
+        
+        return {
+            "count": len(values),
+            "min": min(values),
+            "max": max(values),
+            "avg": sum(values) / len(values),
+            "latest": values[-1],
+        }
+    
+    def get_all_metrics(self) -> Dict[str, List[Dict]]:
+        """Get all current metrics."""
+        result = {}
+        for name, points in self._metrics.items():
+            result[name] = [
+                {
+                    "timestamp": p.timestamp,
+                    "value": p.value,
+                    "labels": p.labels,
+                }
+                for p in points
+            ]
+        return result
 
 
 class AlertManager:
-    """Simple alert manager for critical events."""
+    """
+    Manages alerts and notifications.
+    Supports multiple notification channels.
+    """
     
     def __init__(self):
-        self._handlers: list = []
+        self._alerts: Dict[str, Alert] = {}
+        self._handlers: List[Callable[[Alert, Dict], None]] = []
+        self._notification_history: deque = deque(maxlen=1000)
     
-    def register_handler(self, handler: Callable[[str, str, Dict], None]):
-        """Register an alert handler."""
+    def register_alert(self, alert: Alert):
+        """Register an alert configuration."""
+        self._alerts[alert.name] = alert
+        logger.info(f"Registered alert: {alert.name}")
+    
+    def add_handler(self, handler: Callable[[Alert, Dict], None]):
+        """Add a notification handler."""
         self._handlers.append(handler)
     
-    def alert(self, severity: str, message: str, context: Optional[Dict] = None):
-        """Send an alert."""
-        ctx = context or {}
-        logger.error(f"ALERT [{severity}]: {message}", extra=ctx)
+    def check_metric(self, name: str, value: float, context: Optional[Dict] = None):
+        """Check all alerts against a metric value."""
+        for alert in self._alerts.values():
+            if alert.condition(value):
+                self._trigger_alert(alert, value, context)
+    
+    def _trigger_alert(self, alert: Alert, value: float, context: Optional[Dict]):
+        """Trigger an alert if not in cooldown."""
+        now = datetime.utcnow()
         
+        # Check cooldown
+        if alert.last_triggered:
+            cooldown_end = alert.last_triggered + timedelta(minutes=alert.cooldown_minutes)
+            if now < cooldown_end:
+                return  # Still in cooldown
+        
+        # Update alert state
+        alert.last_triggered = now
+        alert.trigger_count += 1
+        
+        # Build notification
+        notification = {
+            "alert_name": alert.name,
+            "severity": alert.severity.value,
+            "message": alert.message,
+            "value": value,
+            "timestamp": now.isoformat(),
+            "trigger_count": alert.trigger_count,
+            "context": context or {},
+        }
+        
+        self._notification_history.append(notification)
+        
+        # Log based on severity
+        log_msg = f"ALERT [{alert.severity.value.upper()}] {alert.name}: {alert.message} (value={value})"
+        if alert.severity == AlertSeverity.CRITICAL:
+            logger.critical(log_msg, extra=notification)
+        elif alert.severity == AlertSeverity.ERROR:
+            logger.error(log_msg, extra=notification)
+        elif alert.severity == AlertSeverity.WARNING:
+            logger.warning(log_msg, extra=notification)
+        else:
+            logger.info(log_msg, extra=notification)
+        
+        # Send to handlers
         for handler in self._handlers:
             try:
-                handler(severity, message, ctx)
+                handler(alert, notification)
             except Exception as e:
                 logger.error(f"Alert handler failed: {e}")
+    
+    def get_active_alerts(self) -> List[Dict]:
+        """Get list of recently triggered alerts."""
+        cutoff = datetime.utcnow() - timedelta(hours=24)
+        return [
+            {
+                "name": alert.name,
+                "severity": alert.severity.value,
+                "last_triggered": alert.last_triggered.isoformat() if alert.last_triggered else None,
+                "trigger_count": alert.trigger_count,
+            }
+            for alert in self._alerts.values()
+            if alert.last_triggered and alert.last_triggered > cutoff
+        ]
 
 
-# Global alert manager
+# Global instances
+metrics_collector = MetricsCollector()
 alert_manager = AlertManager()
+
+
+def timed(metric_name: str, labels: Optional[Dict[str, str]] = None):
+    """Decorator to time function execution and record metric."""
+    def decorator(func: Callable) -> Callable:
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            start = time.time()
+            try:
+                return await func(*args, **kwargs)
+            finally:
+                duration = time.time() - start
+                metrics_collector.record(f"{metric_name}_duration_seconds", duration, labels)
+        
+        @functools.wraps(func)
+        def sync_wrapper(*args, **kwargs):
+            start = time.time()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                duration = time.time() - start
+                metrics_collector.record(f"{metric_name}_duration_seconds", duration, labels)
+        
+        return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
+    return decorator
+
+
+def count(metric_name: str, labels: Optional[Dict[str, str]] = None):
+    """Decorator to count function calls."""
+    def decorator(func: Callable) -> Callable:
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            metrics_collector.increment(metric_name, 1, labels)
+            return await func(*args, **kwargs)
+        
+        @functools.wraps(func)
+        def sync_wrapper(*args, **kwargs):
+            metrics_collector.increment(metric_name, 1, labels)
+            return func(*args, **kwargs)
+        
+        return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
+    return decorator
+
+
+def get_metrics_collector() -> MetricsCollector:
+    """Get the global metrics collector."""
+    return metrics_collector
+
+
+def get_alert_manager() -> AlertManager:
+    """Get the global alert manager."""
+    return alert_manager
+
+
+# Pre-configured alerts for common scenarios
+def setup_default_alerts():
+    """Set up default monitoring alerts."""
+    
+    # High error rate alert
+    alert_manager.register_alert(Alert(
+        name="high_error_rate",
+        severity=AlertSeverity.ERROR,
+        condition=lambda v: v > 0.05,  # >5% error rate
+        message="Error rate exceeded 5%",
+        cooldown_minutes=5,
+    ))
+    
+    # High latency alert
+    alert_manager.register_alert(Alert(
+        name="high_latency",
+        severity=AlertSeverity.WARNING,
+        condition=lambda v: v > 1.0,  # >1 second p95
+        message="P95 latency exceeded 1 second",
+        cooldown_minutes=10,
+    ))
+    
+    # Low cache hit rate alert
+    alert_manager.register_alert(Alert(
+        name="low_cache_hit_rate",
+        severity=AlertSeverity.WARNING,
+        condition=lambda v: v < 0.5,  # <50% cache hit
+        message="Cache hit rate below 50%",
+        cooldown_minutes=15,
+    ))
+    
+    # High memory usage alert
+    alert_manager.register_alert(Alert(
+        name="high_memory_usage",
+        severity=AlertSeverity.WARNING,
+        condition=lambda v: v > 85,  # >85% memory
+        message="Memory usage above 85%",
+        cooldown_minutes=5,
+    ))
+    
+    logger.info("Default alerts configured")
