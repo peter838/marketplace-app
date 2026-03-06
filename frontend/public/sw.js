@@ -1,207 +1,313 @@
 /**
  * Service Worker for App Marketplace
- * Provides offline support, caching, and background sync
+ * 
+ * Features:
+ * - Cache strategies for static assets
+ * - Offline support
+ * - Background sync for form submissions
+ * - Push notification support (future)
  */
 
-const CACHE_NAME = 'marketplace-v1'
+const CACHE_NAME = 'app-marketplace-v1';
+const STATIC_CACHE = 'static-v1';
+const IMAGE_CACHE = 'images-v1';
+const API_CACHE = 'api-v1';
+
+// Static assets to cache on install
 const STATIC_ASSETS = [
   '/',
   '/index.html',
+  '/offline.html',
+  '/assets/index.css',
+  '/assets/index.js',
   '/manifest.json',
   '/favicon.ico',
-]
-
-// API routes that should use network-first strategy
-const API_ROUTES = ['/api/']
-
-// Image routes that should use cache-first strategy
-const IMAGE_ROUTES = ['/assets/images/', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif']
+  '/icon-192x192.png',
+  '/icon-512x512.png'
+];
 
 // Install event - cache static assets
 self.addEventListener('install', (event) => {
-  console.log('[SW] Installing...')
+  console.log('[SW] Installing...');
   
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      console.log('[SW] Caching static assets')
-      return cache.addAll(STATIC_ASSETS)
-    }).catch((err) => {
-      console.error('[SW] Failed to cache static assets:', err)
-    })
-  )
+    caches.open(STATIC_CACHE)
+      .then((cache) => {
+        console.log('[SW] Caching static assets');
+        return cache.addAll(STATIC_ASSETS);
+      })
+      .catch((err) => {
+        console.error('[SW] Failed to cache static assets:', err);
+      })
+  );
   
   // Skip waiting to activate immediately
-  self.skipWaiting()
-})
+  self.skipWaiting();
+});
 
 // Activate event - clean up old caches
 self.addEventListener('activate', (event) => {
-  console.log('[SW] Activating...')
+  console.log('[SW] Activating...');
   
   event.waitUntil(
     caches.keys().then((cacheNames) => {
       return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => {
-            console.log('[SW] Deleting old cache:', name)
-            return caches.delete(name)
-          })
-      )
-    }).then(() => {
-      console.log('[SW] Claiming clients')
-      return self.clients.claim()
+        cacheNames.map((cacheName) => {
+          if (![STATIC_CACHE, IMAGE_CACHE, API_CACHE].includes(cacheName)) {
+            console.log('[SW] Deleting old cache:', cacheName);
+            return caches.delete(cacheName);
+          }
+        })
+      );
     })
-  )
-})
-
-// Helper functions for caching strategies
-async function cacheFirst(request) {
-  const cached = await caches.match(request)
-  if (cached) {
-    return cached
-  }
+  );
   
-  try {
-    const response = await fetch(request)
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME)
-      cache.put(request, response.clone())
-    }
-    return response
-  } catch (error) {
-    console.error('[SW] Cache first failed:', error)
-    throw error
-  }
-}
+  // Claim clients immediately
+  self.clients.claim();
+});
 
-async function networkFirst(request) {
-  try {
-    const networkResponse = await fetch(request)
-    if (networkResponse.ok) {
-      const cache = await caches.open(CACHE_NAME)
-      cache.put(request, networkResponse.clone())
-    }
-    return networkResponse
-  } catch (error) {
-    console.log('[SW] Network failed, trying cache...')
-    const cached = await caches.match(request)
-    if (cached) {
-      return cached
-    }
-    throw error
-  }
-}
-
-async function staleWhileRevalidate(request) {
-  const cached = await caches.match(request)
-  
-  const fetchPromise = fetch(request).then((response) => {
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME)
-      cache.put(request, response.clone())
-    }
-    return response
-  }).catch((error) => {
-    console.log('[SW] Background fetch failed:', error)
-  })
-  
-  return cached || fetchPromise
-}
-
-// Fetch event - handle requests with appropriate strategy
+// Fetch event - implement cache strategies
 self.addEventListener('fetch', (event) => {
-  const { request } = event
-  const url = new URL(request.url)
+  const { request } = event;
+  const url = new URL(request.url);
   
-  // Skip non-GET requests
+  // Skip non-GET requests for caching (except for background sync)
   if (request.method !== 'GET') {
-    return
+    // Handle background sync for POST/PUT/DELETE
+    if (request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE') {
+      event.respondWith(handleBackgroundSync(request));
+    }
+    return;
   }
   
-  // Skip cross-origin requests
-  if (url.origin !== self.location.origin) {
-    return
+  // Strategy for API calls
+  if (url.pathname.startsWith('/api/')) {
+    event.respondWith(apiCacheStrategy(request));
+    return;
   }
   
-  // API routes - network first
-  if (API_ROUTES.some((route) => url.pathname.startsWith(route))) {
-    event.respondWith(networkFirst(request))
-    return
+  // Strategy for images
+  if (request.destination === 'image') {
+    event.respondWith(imageCacheStrategy(request));
+    return;
   }
   
-  // Images - cache first
-  if (IMAGE_ROUTES.some((route) => url.pathname.includes(route))) {
-    event.respondWith(cacheFirst(request))
-    return
-  }
-  
-  // Static assets - stale while revalidate
-  if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(staleWhileRevalidate(request))
-    return
-  }
-  
-  // Default - network first with cache fallback
-  event.respondWith(networkFirst(request))
-})
+  // Strategy for static assets
+  event.respondWith(staticCacheStrategy(request));
+});
 
-// Background sync for offline form submissions
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'sync-forms') {
-    event.waitUntil(syncFormSubmissions())
+// Cache strategies
+async function staticCacheStrategy(request) {
+  const cache = await caches.open(STATIC_CACHE);
+  
+  // Try cache first
+  const cached = await cache.match(request);
+  if (cached) {
+    return cached;
   }
-})
-
-async function syncFormSubmissions() {
-  // Implementation for background sync
-  console.log('[SW] Syncing form submissions...')
-  // This would typically read from IndexedDB and retry failed requests
+  
+  // Fetch from network
+  try {
+    const response = await fetch(request);
+    
+    // Cache successful responses
+    if (response.status === 200) {
+      cache.put(request, response.clone());
+    }
+    
+    return response;
+  } catch (error) {
+    // Return offline page for navigation requests
+    if (request.mode === 'navigate') {
+      return cache.match('/offline.html');
+    }
+    
+    throw error;
+  }
 }
 
-// Push notifications (if enabled)
-self.addEventListener('push', (event) => {
-  if (!event.data) return
+async function imageCacheStrategy(request) {
+  const cache = await caches.open(IMAGE_CACHE);
   
-  const data = event.data.json()
-  const options = {
-    body: data.body,
-    icon: '/icon-192x192.png',
-    badge: '/badge-72x72.png',
-    data: data.data,
-    actions: data.actions || [],
+  // Try cache first
+  const cached = await cache.match(request);
+  if (cached) {
+    return cached;
   }
   
-  event.waitUntil(
-    self.registration.showNotification(data.title, options)
-  )
-})
-
-// Notification click handler
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close()
-  
-  const urlToOpen = event.notification.data?.url || '/'
-  
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window' }).then((clientList) => {
-      // Focus existing window if open
-      for (const client of clientList) {
-        if (client.url === urlToOpen && 'focus' in client) {
-          return client.focus()
-        }
+  // Fetch from network
+  try {
+    const response = await fetch(request);
+    
+    // Cache successful image responses
+    if (response.status === 200) {
+      cache.put(request, response.clone());
+    }
+    
+    return response;
+  } catch (error) {
+    // Return placeholder for images
+    return new Response(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect fill="#f0f0f0" width="400" height="300"/><text fill="#999" x="50%" y="50%" text-anchor="middle">Image unavailable</text></svg>',
+      {
+        headers: { 'Content-Type': 'image/svg+xml' }
       }
-      // Open new window
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(urlToOpen)
-      }
-    })
-  )
-})
+    );
+  }
+}
 
-// Message handler for communication with main thread
+async function apiCacheStrategy(request) {
+  // Try network first for API calls
+  try {
+    const networkResponse = await fetch(request);
+    
+    // Cache successful GET responses
+    if (networkResponse.status === 200) {
+      const cache = await caches.open(API_CACHE);
+      cache.put(request, networkResponse.clone());
+    }
+    
+    return networkResponse;
+  } catch (error) {
+    // Fallback to cache
+    const cache = await caches.open(API_CACHE);
+    const cached = await cache.match(request);
+    
+    if (cached) {
+      return cached;
+    }
+    
+    // Return offline error for API
+    return new Response(
+      JSON.stringify({ error: 'You are offline. Please check your connection.' }),
+      {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+  }
+}
+
+// Background sync for form submissions
+async function handleBackgroundSync(request) {
+  try {
+    // Try to send immediately
+    const response = await fetch(request);
+    return response;
+  } catch (error) {
+    // Queue for background sync
+    const queue = await getSyncQueue();
+    queue.push({
+      url: request.url,
+      method: request.method,
+      headers: Array.from(request.headers.entries()),
+      body: await request.clone().text(),
+      timestamp: Date.now()
+    });
+    await saveSyncQueue(queue);
+    
+    // Register for background sync
+    if ('sync' in self.registration) {
+      await self.registration.sync.register('form-submission');
+    }
+    
+    return new Response(
+      JSON.stringify({ message: 'Request queued for sync' }),
+      {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+  }
+}
+
+// Sync event handler
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'form-submission') {
+    event.waitUntil(processSyncQueue());
+  }
+});
+
+// Process queued requests
+async function processSyncQueue() {
+  const queue = await getSyncQueue();
+  
+  for (const item of queue) {
+    try {
+      await fetch(item.url, {
+        method: item.method,
+        headers: new Headers(item.headers),
+        body: item.body
+      });
+      
+      // Remove from queue on success
+      const index = queue.indexOf(item);
+      queue.splice(index, 1);
+    } catch (error) {
+      console.error('[SW] Failed to sync request:', error);
+    }
+  }
+  
+  await saveSyncQueue(queue);
+}
+
+// Queue management (using IndexedDB)
+const DB_NAME = 'sw-sync-queue';
+const STORE_NAME = 'requests';
+
+async function getSyncQueue() {
+  return new Promise((resolve) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+    };
+    
+    request.onsuccess = (event) => {
+      const db = event.target.result;
+      const transaction = db.transaction(STORE_NAME, 'readonly');
+      const store = transaction.objectStore(STORE_NAME);
+      const getAll = store.getAll();
+      
+      getAll.onsuccess = () => {
+        resolve(getAll.result);
+      };
+    };
+    
+    request.onerror = () => {
+      resolve([]);
+    };
+  });
+}
+
+async function saveSyncQueue(queue) {
+  return new Promise((resolve) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    
+    request.onsuccess = (event) => {
+      const db = event.target.result;
+      const transaction = db.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      
+      // Clear and repopulate
+      store.clear();
+      queue.forEach((item) => store.add(item));
+      
+      transaction.oncomplete = () => {
+        resolve();
+      };
+    };
+    
+    request.onerror = () => {
+      resolve();
+    };
+  });
+}
+
+// Message handling from main thread
 self.addEventListener('message', (event) => {
   if (event.data === 'skipWaiting') {
-    self.skipWaiting()
+    self.skipWaiting();
   }
-})
+});
