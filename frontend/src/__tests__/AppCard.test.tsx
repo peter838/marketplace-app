@@ -59,10 +59,43 @@ describe('AppCard', () => {
     expect(link).toHaveAttribute('href', '/apps/kumpulan')
   })
 
-  it('renders placeholder when logo_url is null', () => {
+  it('renders avatar with logo when logo_url is provided', () => {
+    renderWithRouter(<AppCard app={mockApp} />)
+    
+    // When logo_url is provided, an img element should be rendered
+    const img = screen.getByAltText('Kumpulan')
+    expect(img.tagName.toLowerCase()).toBe('img')
+    expect(img).toHaveAttribute('src', 'https://example.com/icon.png')
+  })
+
+  it('renders placeholder avatar when logo_url is null', () => {
     const appWithoutLogo = { ...mockApp, logo_url: null }
     renderWithRouter(<AppCard app={appWithoutLogo} />)
     
-    expect(screen.getByAltText('Kumpulan')).toHaveAttribute('src', 'https://placehold.co/128x128')
+    // When logo_url is null, a div with the initial should be rendered instead of img
+    const initial = screen.getByText('K')
+    expect(initial).toBeInTheDocument()
+    expect(initial.tagName.toLowerCase()).toBe('div')
+  })
+
+  it('renders pricing badge for paid apps', () => {
+    const paidApp = { ...mockApp, pricing_type: 'paid' as const }
+    renderWithRouter(<AppCard app={paidApp} />)
+    
+    expect(screen.getByText('Paid')).toBeInTheDocument()
+  })
+
+  it('renders pricing badge for freemium apps', () => {
+    const freemiumApp = { ...mockApp, pricing_type: 'freemium' as const }
+    renderWithRouter(<AppCard app={freemiumApp} />)
+    
+    expect(screen.getByText('Freemium')).toBeInTheDocument()
+  })
+
+  it('does not render pricing badge for free apps', () => {
+    renderWithRouter(<AppCard app={mockApp} />)
+    
+    expect(screen.queryByText('Paid')).not.toBeInTheDocument()
+    expect(screen.queryByText('Freemium')).not.toBeInTheDocument()
   })
 })

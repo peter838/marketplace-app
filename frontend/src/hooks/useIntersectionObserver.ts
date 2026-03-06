@@ -8,15 +8,17 @@ interface UseIntersectionObserverOptions {
 }
 
 /**
- * Hook to observe when an element enters the viewport
- * Useful for lazy loading images or infinite scroll
+ * Custom hook for Intersection Observer API
+ * Useful for lazy loading images and infinite scroll
  */
 export function useIntersectionObserver<T extends Element = HTMLDivElement>(
   options: UseIntersectionObserverOptions = {}
-): [RefObject<T>, boolean] {
+): [RefObject<T>, boolean, IntersectionObserverEntry | null] {
   const { threshold = 0, root = null, rootMargin = '0px', triggerOnce = false } = options
+  
   const ref = useRef<T>(null)
   const [isIntersecting, setIsIntersecting] = useState(false)
+  const [entry, setEntry] = useState<IntersectionObserverEntry | null>(null)
 
   useEffect(() => {
     const element = ref.current
@@ -24,10 +26,9 @@ export function useIntersectionObserver<T extends Element = HTMLDivElement>(
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        const intersecting = entry.isIntersecting
-        setIsIntersecting(intersecting)
-
-        if (intersecting && triggerOnce) {
+        setEntry(entry)
+        setIsIntersecting(entry.isIntersecting)
+        if (triggerOnce && entry.isIntersecting) {
           observer.unobserve(element)
         }
       },
@@ -35,33 +36,8 @@ export function useIntersectionObserver<T extends Element = HTMLDivElement>(
     )
 
     observer.observe(element)
-
-    return () => {
-      observer.unobserve(element)
-    }
+    return () => observer.disconnect()
   }, [threshold, root, rootMargin, triggerOnce])
 
-  return [ref, isIntersecting]
-}
-
-/**
- * Hook for infinite scroll pagination
- */
-export function useInfiniteScroll(
-  callback: () => void,
-  hasMore: boolean,
-  isLoading: boolean
-): RefObject<HTMLDivElement> {
-  const [ref, isIntersecting] = useIntersectionObserver<HTMLDivElement>({
-    threshold: 0.1,
-    rootMargin: '100px',
-  })
-
-  useEffect(() => {
-    if (isIntersecting && hasMore && !isLoading) {
-      callback()
-    }
-  }, [isIntersecting, hasMore, isLoading, callback])
-
-  return ref
+  return [ref, isIntersecting, entry]
 }

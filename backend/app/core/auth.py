@@ -1,4 +1,5 @@
 """Authentication utilities with enhanced security."""
+import secrets
 from datetime import datetime, timedelta
 from typing import Optional
 
