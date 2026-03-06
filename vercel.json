@@ -56,12 +56,5 @@
         }
       ]
     }
-  ],
-  "env": {
-    "SUPABASE_URL": "@supabase-url",
-    "SUPABASE_KEY": "@supabase-key",
-    "SUPABASE_SERVICE_KEY": "@supabase-service-key",
-    "SECRET_KEY": "@secret-key",
-    "SENTRY_DSN": "@sentry-dsn"
-  }
+  ]
 }

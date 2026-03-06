@@ -1,3 +1,21 @@
+[project]
+name = "app-marketplace-backend"
+version = "0.1.0"
+description = "FastAPI backend for SourceSage App Marketplace"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+    "supabase>=2.0.0",
+    "python-multipart>=0.0.6",
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "sentry-sdk[fastapi]>=1.39.0",
+    "httpx>=0.25.0",
+]
+
 [build-system]
 requires = ["setuptools>=45", "wheel"]
 build-backend = "setuptools.build_meta"
