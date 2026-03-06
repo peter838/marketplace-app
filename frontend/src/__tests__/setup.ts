@@ -24,9 +24,36 @@ class MockIntersectionObserver {
   observe = vi.fn()
   disconnect = vi.fn()
   unobserve = vi.fn()
+  takeRecords = vi.fn()
+  root = null
+  rootMargin = ''
+  thresholds = []
+  
+  constructor(callback: IntersectionObserverCallback) {
+    // Store callback for testing
+    ;(this as unknown as Record<string, unknown>).callback = callback
+  }
 }
 
 Object.defineProperty(window, 'IntersectionObserver', {
   writable: true,
   value: MockIntersectionObserver,
+})
+
+// Mock localStorage
+const localStorageMock = {
+  getItem: vi.fn(),
+  setItem: vi.fn(),
+  removeItem: vi.fn(),
+  clear: vi.fn(),
+}
+
+Object.defineProperty(window, 'localStorage', {
+  writable: true,
+  value: localStorageMock,
+})
+
+Object.defineProperty(window, 'sessionStorage', {
+  writable: true,
+  value: { ...localStorageMock },
 })
