@@ -4,6 +4,7 @@ Marketplace Apps Platform - FastAPI Backend
 import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from mangum import Mangum
 
 from app.core.config import settings
 from app.api import marketplace, admin
@@ -53,4 +54,4 @@ async def root():
 
 
 # Vercel serverless handler
-# The app object is used directly by Vercel
+handler = Mangum(app)
