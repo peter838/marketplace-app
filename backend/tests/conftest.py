@@ -1,7 +1,7 @@
 """Pytest configuration and fixtures."""
 import os
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, Mock
 
 # Mock problematic dependencies before any imports
 sys.modules['pyiceberg'] = MagicMock()
@@ -18,6 +18,7 @@ os.environ.setdefault('ENVIRONMENT', 'development')  # Must match pattern
 os.environ.setdefault('DEBUG', 'false')
 
 import pytest
+import asyncio
 from fastapi.testclient import TestClient
 
 # Now import app after environment setup
@@ -74,6 +75,75 @@ def sample_app_data():
 
 
 @pytest.fixture
+def sample_app():
+    """Sample app for testing (used by service tests)."""
+    return {
+        'id': '123e4567-e89b-12d3-a456-426614174000',
+        'name': 'Test App',
+        'slug': 'test-app',
+        'short_description': 'A test app for testing',
+        'description': 'Full description of the test app',
+        'developer_name': 'Test Developer',
+        'category_id': 'category-123',
+        'logo_url': 'https://example.com/icon.png',
+        'website_url': 'https://example.com',
+        'average_rating': 4.5,
+        'review_count': 10,
+        'install_count': 100,
+        'pricing_type': 'free',
+        'is_published': True,
+        'status': 'approved',
+        'created_at': '2024-01-01T00:00:00Z',
+        'updated_at': '2024-01-01T00:00:00Z',
+    }
+
+
+@pytest.fixture
+def sample_apps_list():
+    """Sample list of apps for testing."""
+    return [
+        {
+            'id': '123e4567-e89b-12d3-a456-426614174000',
+            'name': 'Kumpulan',
+            'slug': 'kumpulan',
+            'short_description': 'Group buying for enterprise procurement',
+            'description': '# Kumpulan',
+            'developer_name': 'SourceSage',
+            'category_id': 'category-1',
+            'logo_url': 'https://example.com/icon.png',
+            'average_rating': 4.5,
+            'review_count': 128,
+            'install_count': 1024,
+            'pricing_type': 'free',
+            'is_published': True,
+            'status': 'approved',
+            'is_featured': True,
+            'created_at': '2024-01-01T00:00:00Z',
+            'updated_at': '2024-01-01T00:00:00Z',
+        },
+        {
+            'id': '223e4567-e89b-12d3-a456-426614174001',
+            'name': 'ProcureAnalytics',
+            'slug': 'procure-analytics',
+            'short_description': 'AI-powered procurement analytics',
+            'description': '# ProcureAnalytics',
+            'developer_name': 'SourceSage',
+            'category_id': 'category-2',
+            'logo_url': 'https://example.com/icon2.png',
+            'average_rating': 4.8,
+            'review_count': 64,
+            'install_count': 512,
+            'pricing_type': 'paid',
+            'is_published': True,
+            'status': 'approved',
+            'is_featured': False,
+            'created_at': '2024-01-02T00:00:00Z',
+            'updated_at': '2024-01-02T00:00:00Z',
+        },
+    ]
+
+
+@pytest.fixture
 def sample_category_data():
     """Sample category data for testing."""
     return {
@@ -87,26 +157,41 @@ def sample_category_data():
     }
 
 
-@pytest.fixture(autouse=True)
-def reset_cache():
-    """Reset cache before each test."""
-    from app.core.cache import get_cache
-    cache = get_cache()
-    # Use asyncio to run the async flush
-    import asyncio
+def _run_async(coro):
+    """Run an async coroutine in a safe way."""
     try:
         loop = asyncio.get_event_loop()
         if loop.is_running():
-            # If loop is running (e.g., in async test), create a new loop
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        loop.run_until_complete(cache.flush())
-    except Exception:
-        pass  # Cache might not be initialized
+            # Create a new loop if current one is running
+            new_loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(new_loop)
+            try:
+                return new_loop.run_until_complete(coro)
+            finally:
+                new_loop.close()
+                asyncio.set_event_loop(loop)
+        else:
+            return loop.run_until_complete(coro)
+    except RuntimeError:
+        # No loop running, create one
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(coro)
+        finally:
+            loop.close()
+
+
+@pytest.fixture(autouse=True)
+def reset_cache():
+    """Reset cache before and after each test."""
+    from app.core.cache import _cache_instance, MemoryCacheBackend
+    
+    # Reset the global cache instance to a fresh memory cache
+    import app.core.cache as cache_module
+    cache_module._cache_instance = MemoryCacheBackend(maxsize=1000, default_ttl=300)
+    
     yield
-    try:
-        loop = asyncio.get_event_loop()
-        if not loop.is_running():
-            loop.run_until_complete(cache.flush())
-    except Exception:
-        pass
+    
+    # Reset again after test
+    cache_module._cache_instance = MemoryCacheBackend(maxsize=1000, default_ttl=300)

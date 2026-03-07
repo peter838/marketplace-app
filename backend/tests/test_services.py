@@ -278,7 +278,7 @@ class TestMarketplaceServiceCreateApp:
         result = service.create_app(sample_app)
         
         assert result is not None
-        assert result["slug"] == "kumpulan"
+        assert result["slug"] == sample_app["slug"]
     
     @patch("app.services.marketplace_service.get_supabase_client")
     def test_create_app_duplicate_slug(self, mock_get_supabase, sample_app):
@@ -313,7 +313,7 @@ class TestMarketplaceServiceUpdateApp:
         result = service.update_app("kumpulan", {"name": "Updated Name"})
         
         assert result is not None
-        assert result["name"] == "Kumpulan"
+        assert result["name"] == sample_app["name"]
     
     @patch("app.services.marketplace_service.get_supabase_client")
     def test_update_app_not_found(self, mock_get_supabase):
