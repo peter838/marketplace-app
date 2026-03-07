@@ -90,7 +90,23 @@ def sample_category_data():
 @pytest.fixture(autouse=True)
 def reset_cache():
     """Reset cache before each test."""
-    from app.core.cache import cache_manager
-    cache_manager.clear()
+    from app.core.cache import get_cache
+    cache = get_cache()
+    # Use asyncio to run the async flush
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # If loop is running (e.g., in async test), create a new loop
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        loop.run_until_complete(cache.flush())
+    except Exception:
+        pass  # Cache might not be initialized
     yield
-    cache_manager.clear()
+    try:
+        loop = asyncio.get_event_loop()
+        if not loop.is_running():
+            loop.run_until_complete(cache.flush())
+    except Exception:
+        pass
