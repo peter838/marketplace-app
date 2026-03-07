@@ -1,217 +1,227 @@
 /**
- * Service Worker Registration Utility
- * Handles PWA registration, updates, and offline capabilities
+ * Service Worker Registration and Utilities
+ * Provides offline support, background sync, and push notifications
  */
 
-interface SWConfig {
-  onUpdate?: (registration: ServiceWorkerRegistration) => void
-  onSuccess?: (registration: ServiceWorkerRegistration) => void
-  onOffline?: () => void
-  onOnline?: () => void
-}
-
-// Extend ServiceWorkerRegistration for background sync
-declare global {
-  interface ServiceWorkerRegistration {
-    sync?: {
-      register(tag: string): Promise<void>
-    }
-  }
-  
-  interface Window {
-    SyncManager?: unknown
-  }
-}
-
-/**
- * Register the service worker
- */
-export function register(config?: SWConfig): void {
-  if ('serviceWorker' in navigator) {
-    const swUrl = `${import.meta.env.BASE_URL}sw.js`
-
-    window.addEventListener('load', () => {
-      navigator.serviceWorker
-        .register(swUrl)
-        .then((registration) => {
-          console.log('[SW] Registered:', registration)
-
-          registration.onupdatefound = () => {
-            const installingWorker = registration.installing
-            if (installingWorker == null) {
-              return
-            }
-
-            installingWorker.onstatechange = () => {
-              if (installingWorker.state === 'installed') {
-                if (navigator.serviceWorker.controller) {
-                  // New content is available
-                  console.log('[SW] New content is available')
-                  config?.onUpdate?.(registration)
-                } else {
-                  // Content is cached for offline use
-                  console.log('[SW] Content is cached for offline use')
-                  config?.onSuccess?.(registration)
-                }
-              }
-            }
-          }
-        })
-        .catch((error) => {
-          console.error('[SW] Registration failed:', error)
-        })
-    })
-
-    // Handle online/offline events
-    window.addEventListener('online', () => {
-      console.log('[SW] App is online')
-      config?.onOnline?.()
-    })
-
-    window.addEventListener('offline', () => {
-      console.log('[SW] App is offline')
-      config?.onOffline?.()
-    })
-  }
-}
-
-/**
- * Unregister the service worker
- */
-export function unregister(): void {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.ready
-      .then((registration) => {
-        registration.unregister()
-      })
-      .catch((error) => {
-        console.error('[SW] Unregistration failed:', error)
-      })
-  }
-}
-
-/**
- * Check if the app is running in standalone mode (installed PWA)
- */
-export function isStandalone(): boolean {
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    // iOS Safari
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
-  )
-}
-
-/**
- * Check if the app is currently offline
- */
-export function isOffline(): boolean {
-  return !navigator.onLine
-}
-
-/**
- * Prompt user to install the PWA
- */
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
-}
-
-let deferredPrompt: BeforeInstallPromptEvent | null = null
-
-export function initInstallPrompt(): {
-  canInstall: boolean
-  promptInstall: () => Promise<boolean>
-} {
-  window.addEventListener('beforeinstallprompt', (e) => {
-    // Prevent the mini-infobar from appearing on mobile
-    e.preventDefault()
-    // Store the event for later use
-    deferredPrompt = e as BeforeInstallPromptEvent
-  })
-
-  return {
-    canInstall: deferredPrompt !== null,
-    promptInstall: async () => {
-      if (!deferredPrompt) {
-        return false
-      }
-
-      deferredPrompt.prompt()
-      const { outcome } = await deferredPrompt.userChoice
-      deferredPrompt = null
-      return outcome === 'accepted'
-    },
-  }
-}
-
-/**
- * Request background sync permission
- */
-export async function requestBackgroundSync(): Promise<boolean> {
-  if (!('serviceWorker' in navigator) || !('SyncManager' in window)) {
-    return false
+// Service Worker registration
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (!('serviceWorker' in navigator)) {
+    console.log('Service Worker not supported');
+    return null;
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready
-    if (registration.sync) {
-      await registration.sync.register('sync-forms')
-      return true
-    }
-    return false
+    const registration = await navigator.serviceWorker.register('/service-worker.js', {
+      scope: '/',
+    });
+
+    console.log('Service Worker registered:', registration.scope);
+
+    // Handle updates
+    registration.addEventListener('updatefound', () => {
+      const newWorker = registration.installing;
+      if (!newWorker) return;
+
+      newWorker.addEventListener('statechange', () => {
+        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          // New version available
+          console.log('New version available');
+          showUpdateNotification(newWorker);
+        }
+      });
+    });
+
+    return registration;
   } catch (error) {
-    console.error('[SW] Background sync registration failed:', error)
-    return false
+    console.error('Service Worker registration failed:', error);
+    return null;
   }
 }
 
-/**
- * Send a message to the service worker
- */
-export async function sendMessageToSW(message: unknown): Promise<unknown> {
-  if (!('serviceWorker' in navigator)) {
-    return Promise.reject(new Error('Service Worker not supported'))
+// Unregister service worker
+export async function unregisterServiceWorker(): Promise<boolean> {
+  if (!('serviceWorker' in navigator)) return false;
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const result = await registration.unregister();
+    console.log('Service Worker unregistered:', result);
+    return result;
+  } catch (error) {
+    console.error('Service Worker unregistration failed:', error);
+    return false;
+  }
+}
+
+// Check for updates
+export async function checkForUpdates(): Promise<boolean> {
+  if (!('serviceWorker' in navigator)) return false;
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.update();
+    return true;
+  } catch (error) {
+    console.error('Update check failed:', error);
+    return false;
+  }
+}
+
+// Skip waiting and reload
+export function skipWaitingAndReload(): void {
+  if (!('serviceWorker' in navigator)) return;
+
+  navigator.serviceWorker.ready.then((registration) => {
+    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+  });
+
+  // Reload after a short delay to allow the new worker to activate
+  setTimeout(() => {
+    window.location.reload();
+  }, 1000);
+}
+
+// Clear all caches
+export async function clearAllCaches(): Promise<boolean> {
+  if (!('caches' in window)) return false;
+
+  try {
+    const cacheNames = await caches.keys();
+    await Promise.all(cacheNames.map((name) => caches.delete(name)));
+    console.log('All caches cleared');
+    return true;
+  } catch (error) {
+    console.error('Cache clearing failed:', error);
+    return false;
+  }
+}
+
+// Show update notification
+function showUpdateNotification(worker: ServiceWorker): void {
+  // You can customize this to show a toast/notification in your UI
+  if (window.confirm('A new version is available. Reload to update?')) {
+    worker.postMessage({ type: 'SKIP_WAITING' });
+    window.location.reload();
+  }
+}
+
+// Background sync
+export async function sync(tag: string): Promise<boolean> {
+  if (!('serviceWorker' in navigator) || !('sync' in registration)) {
+    return false;
   }
 
-  const registration = await navigator.serviceWorker.ready
-  return new Promise((resolve, reject) => {
-    const channel = new MessageChannel()
-    channel.port1.onmessage = (event) => {
-      if (event.data.error) {
-        reject(event.data.error)
-      } else {
-        resolve(event.data)
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    // @ts-ignore - Background Sync API types
+    await registration.sync.register(tag);
+    return true;
+  } catch (error) {
+    console.error('Background sync registration failed:', error);
+    return false;
+  }
+}
+
+// Network status utilities
+export function isOnline(): boolean {
+  return navigator.onLine;
+}
+
+export function addNetworkStatusListener(
+  callback: (online: boolean) => void
+): () => void {
+  const handleOnline = () => callback(true);
+  const handleOffline = () => callback(false);
+
+  window.addEventListener('online', handleOnline);
+  window.addEventListener('offline', handleOffline);
+
+  return () => {
+    window.removeEventListener('online', handleOnline);
+    window.removeEventListener('offline', handleOffline);
+  };
+}
+
+// Cache management
+export async function getCacheSize(): Promise<number> {
+  if (!('caches' in window)) return 0;
+
+  let totalSize = 0;
+  try {
+    const cacheNames = await caches.keys();
+    for (const name of cacheNames) {
+      const cache = await caches.open(name);
+      const requests = await cache.keys();
+      for (const request of requests) {
+        const response = await cache.match(request);
+        if (response) {
+          const blob = await response.blob();
+          totalSize += blob.size;
+        }
       }
     }
-    
-    if (registration.active) {
-      registration.active.postMessage(message, [channel.port2])
-    } else {
-      reject(new Error('Service worker not active'))
-    }
-  })
+  } catch (error) {
+    console.error('Cache size calculation failed:', error);
+  }
+  return totalSize;
 }
 
-/**
- * Skip waiting and activate the new service worker immediately
- */
-export async function skipWaiting(): Promise<void> {
-  if ('serviceWorker' in navigator) {
-    const registration = await navigator.serviceWorker.ready
-    if (registration.waiting) {
-      registration.waiting.postMessage({ type: 'SKIP_WAITING' })
-    }
+// Format cache size for display
+export function formatCacheSize(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let size = bytes;
+  let unitIndex = 0;
+
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex++;
+  }
+
+  return `${size.toFixed(2)} ${units[unitIndex]}`;
+}
+
+// Request persistent storage
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (!navigator.storage || !navigator.storage.persist) return false;
+
+  try {
+    const isPersistent = await navigator.storage.persist();
+    console.log('Persistent storage:', isPersistent ? 'granted' : 'denied');
+    return isPersistent;
+  } catch (error) {
+    console.error('Persistent storage request failed:', error);
+    return false;
   }
 }
 
-/**
- * Check for service worker updates
- */
-export async function checkForUpdates(): Promise<boolean> {
-  if ('serviceWorker' in navigator) {
-    const registration = await navigator.serviceWorker.ready
-    await registration.update()
-    return registration.installing !== null || registration.waiting !== null
+// Get storage usage
+export async function getStorageUsage(): Promise<{
+  usage: number;
+  quota: number;
+  percentage: number;
+} | null> {
+  if (!navigator.storage || !navigator.storage.estimate) return null;
+
+  try {
+    const estimate = await navigator.storage.estimate();
+    const usage = estimate.usage || 0;
+    const quota = estimate.quota || 0;
+    const percentage = quota > 0 ? (usage / quota) * 100 : 0;
+
+    return { usage, quota, percentage };
+  } catch (error) {
+    console.error('Storage estimate failed:', error);
+    return null;
   }
-  return false
+}
+
+// Preload critical assets
+export async function preloadAssets(urls: string[]): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+
+  const registration = await navigator.serviceWorker.ready;
+  registration.active?.postMessage({
+    type: 'PRELOAD_ASSETS',
+    urls,
+  });
 }

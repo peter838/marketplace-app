@@ -21,7 +21,12 @@ from app.core.health import health_checker, HealthStatus
 from app.core.request_limits import RequestSizeLimitMiddleware
 from app.core.ip_allowlist import IPAllowlistMiddleware
 from app.core.tracing import init_tracing, TracingMiddleware
-from app.api import marketplace, admin, batch
+from app.api import marketplace, admin, batch, enhanced
+from app.core.advanced import (
+    search_autocomplete,
+    webhook_delivery_system,
+    cache_invalidator,
+)
 
 # Setup logging
 setup_logging()
@@ -45,10 +50,19 @@ async def lifespan(app: FastAPI):
     # Initialize distributed tracing
     init_tracing()
     
+    # Initialize cache invalidator
+    await cache_invalidator.start()
+    
+    # Start webhook delivery system
+    asyncio.create_task(webhook_delivery_system.start())
+    
     yield
     
     # Shutdown
     logger.info("Application shutting down")
+    await cache_invalidator.stop()
+    webhook_delivery_system.stop()
+    await webhook_delivery_system.close()
 
 
 app = FastAPI(
@@ -99,97 +113,64 @@ app.add_middleware(
         "X-CSRF-Token",
         "X-API-Key",
     ],
-    expose_headers=[
-        "X-Total-Count",
-        "X-Request-ID",
-        "X-RateLimit-Limit",
-        "X-RateLimit-Remaining",
-        "X-RateLimit-Reset",
-    ],
+    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
 )
 
 
-# Request logging middleware
 @app.middleware("http")
-async def logging_middleware(request: Request, call_next):
-    """Log all requests with timing."""
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4())[:8])
-    start_time = time.time()
-    
-    request_logger = RequestLogger(logger, request_id)
-    request_logger.info(
-        "Request started",
-        method=request.method,
-        path=request.url.path,
-        client_ip=request.client.host if request.client else None,
-    )
-    
-    try:
-        response = await call_next(request)
-        duration_ms = (time.time() - start_time) * 1000
-        response.headers["X-Request-ID"] = request_id
-        
-        request_logger.log_request(
-            method=request.method,
-            path=request.url.path,
-            status_code=response.status_code,
-            duration_ms=duration_ms,
-            user_agent=request.headers.get("User-Agent"),
-            client_ip=request.client.host if request.client else None,
-        )
-        
-        return response
-    except Exception as e:
-        duration_ms = (time.time() - start_time) * 1000
-        request_logger.log_request(
-            method=request.method,
-            path=request.url.path,
-            status_code=500,
-            duration_ms=duration_ms,
-            user_agent=request.headers.get("User-Agent"),
-            client_ip=request.client.host if request.client else None,
-            error=str(e),
-        )
-        raise
-
-
-# Security headers middleware
-@app.middleware("http")
-async def security_headers_middleware(request: Request, call_next):
+async def add_security_headers(request: Request, call_next):
     """Add security headers to all responses."""
     response = await call_next(request)
     
-    headers = {
-        "X-Content-Type-Options": "nosniff",
-        "X-Frame-Options": "DENY",
-        "X-XSS-Protection": "1; mode=block",
-        "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
-        "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://*.supabase.co;",
-    }
+    # Security headers
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
     
+    # CSP in production
     if settings.is_production:
-        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    
-    for key, value in headers.items():
-        response.headers[key] = value
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            "font-src 'self'; "
+            "connect-src 'self' https:;"
+        )
     
     return response
 
 
-# Global exception handler
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    """Add unique request ID to all requests."""
+    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    request.state.request_id = request_id
+    
+    start_time = time.time()
+    response = await call_next(request)
+    process_time = time.time() - start_time
+    
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Process-Time"] = str(process_time)
+    
+    return response
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Handle unhandled exceptions."""
-    request_id = request.headers.get("X-Request-ID", "unknown")
-    request_logger = RequestLogger(logger, request_id)
+    """Global exception handler with request ID."""
+    request_id = getattr(request.state, "request_id", "unknown")
     
-    from app.core.logging import log_exception
-    log_exception(request_logger, exc, context={
-        "method": request.method,
-        "path": request.url.path,
-        "request_id": request_id,
-    })
+    logger.error(
+        "Unhandled exception",
+        error=str(exc),
+        error_type=type(exc).__name__,
+        request_id=request_id,
+        path=request.url.path,
+    )
     
     if settings.is_production:
         return JSONResponse(
@@ -266,6 +247,12 @@ async def root():
             "tracing": True,
             "batch_operations": True,
             "ip_allowlist": bool(admin_allowlist),
+            "search_autocomplete": True,
+            "app_ratings": True,
+            "bulk_operations": True,
+            "webhook_delivery": True,
+            "bot_detection": True,
+            "image_optimization": True,
         },
     }
 
@@ -274,6 +261,9 @@ async def root():
 app.include_router(marketplace.router)
 app.include_router(admin.router)
 app.include_router(batch.router)
+app
+# Include enhanced router
+app.include_router(enhanced.router)
 
 
 # Metrics endpoint (Prometheus-compatible)

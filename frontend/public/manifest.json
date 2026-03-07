@@ -1,73 +1,74 @@
 {
   "name": "SourceSage App Marketplace",
-  "short_name": "SS Marketplace",
-  "description": "Discover and install apps for your SourceSage marketplace",
+  "short_name": "App Marketplace",
+  "description": "Discover and install apps for your SourceSage workspace",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#2563eb",
+  "background_color":="#ffffff",
+  "theme_color": "#4f46e5",
   "orientation": "portrait-primary",
   "scope": "/",
+  "lang": "en",
+  "categories": ["business", "productivity", "utilities"],
   "icons": [
     {
-      "src": "/icon-72x72.png",
+      "src": "/icons/icon-72x72.png",
       "sizes": "72x72",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-96x96.png",
+      "src": "/icons/icon-96x96.png",
       "sizes": "96x96",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-128x128.png",
+      "src": "/icons/icon-128x128.png",
       "sizes": "128x128",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-144x144.png",
+      "src": "/icons/icon-144x144.png",
       "sizes": "144x144",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-152x152.png",
+      "src": "/icons/icon-152x152.png",
       "sizes": "152x152",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-192x192.png",
+      "src": "/icons/icon-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-384x384.png",
+      "src": "/icons/icon-384x384.png",
       "sizes": "384x384",
       "type": "image/png",
       "purpose": "maskable any"
     },
     {
-      "src": "/icon-512x512.png",
+      "src": "/icons/icon-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable any"
     }
   ],
-  "categories": ["business", "productivity", "shopping"],
   "screenshots": [
     {
-      "src": "/screenshot-wide.png",
+      "src": "/screenshots/marketplace-wide.png",
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide"
     },
     {
-      "src": "/screenshot-narrow.png",
+      "src": "/screenshots/marketplace-narrow.png",
       "sizes": "750x1334",
       "type": "image/png",
       "form_factor": "narrow"
@@ -77,16 +78,16 @@
     {
       "name": "Browse Apps",
       "short_name": "Browse",
-      "description": "View all available apps",
+      "description": "Browse all available apps",
       "url": "/",
-      "icons": [{ "src": "/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [{ "src": "/icons/browse.png", "sizes": "96x96" }]
     },
     {
-      "name": "Admin Dashboard",
-      "short_name": "Admin",
-      "description": "Manage marketplace apps",
-      "url": "/admin",
-      "icons": [{ "src": "/icon-96x96.png", "sizes": "96x96" }]
+      "name": "Featured Apps",
+      "short_name": "Featured",
+      "description": "View featured apps",
+      "url": "/?filter=featured",
+      "icons": [{ "src": "/icons/featured.png", "sizes": "96x96" }]
     }
   ],
   "related_applications": [],
