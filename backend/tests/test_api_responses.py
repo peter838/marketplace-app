@@ -140,7 +140,7 @@ class TestNotFoundException:
     def test_generic_not_found(self):
         exc = NotFoundException()
         assert exc.status_code == 404
-        assert "Resource not found" in exc.detail["detail"]["message"]
+        assert "Resource not found" in exc.detail["message"]
     
     def test_specific_not_found(self):
         exc = NotFoundException(resource_type="App", resource_id="my-app")
