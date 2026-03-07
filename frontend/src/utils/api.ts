@@ -2,10 +2,10 @@ import { AppDetail, AppListResponse, CategoryList } from '../types'
 
 // Use relative URL for same-origin requests (works with Vercel rewrites)
 // In development, use localhost:8000
-const API_BASE = (import.meta.env as any).VITE_API_URL || ((import.meta as any).env.DEV ? 'http://localhost:8000' : '/api')
+const API_BASE = (import.meta.env as { VITE_API_URL?: string }).VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : '/api')
 
 // Request cache for deduplication
-const requestCache = new Map<string, Promise<any>>()
+const requestCache = new Map<string, Promise<unknown>>()
 
 // Cache duration in milliseconds
 const CACHE_DURATION = 60000 // 1 minute
@@ -15,7 +15,7 @@ interface CachedResponse<T> {
   timestamp: number
 }
 
-const responseCache = new Map<string, CachedResponse<any>>()
+const responseCache = new Map<string, CachedResponse<unknown>>()
 
 /**
  * Generate request signature for admin operations
@@ -64,7 +64,7 @@ async function fetchAPI<T>(
     },
   }).then(async (response) => {
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }))
+      const error = await response.json().catch(() => ({ error: 'Unknown error' })) as { error?: string; detail?: string }
       
       // Handle specific error codes
       if (response.status === 429) {
@@ -77,113 +77,128 @@ async function fetchAPI<T>(
         throw new Error('You do not have permission to perform this action.')
       }
       
-      throw new Error(error.error || (error as any).detail || `HTTP ${response.status}`)
+      throw new Error(error.error || error.detail || `HTTP ${response.status}`)
     }
-    return response.json()
+    
+    const data = await response.json() as T
+    
+    // Cache successful GET responses
+    if (useCache && (!options.method || options.method === 'GET')) {
+      responseCache.set(cacheKey, { data, timestamp: Date.now() })
+    }
+    
+    return data
   }).finally(() => {
+    // Clean up request cache
     requestCache.delete(cacheKey)
   })
   
   requestCache.set(cacheKey, requestPromise)
-  
-  const data = await requestPromise
-  
-  // Cache successful GET responses
-  if (useCache && (!options.method || options.method === 'GET')) {
-    responseCache.set(cacheKey, { data, timestamp: Date.now() })
-    
-    // Limit cache size
-    if (responseCache.size > 100) {
-      const firstKey = responseCache.keys().next().value
-      responseCache.delete(firstKey as string)
-    }
-  }
-  
-  return data as T
+  return requestPromise
 }
 
 /**
- * Clear API cache
+ * Clear the response cache
  */
 export function clearAPICache(): void {
   responseCache.clear()
-  requestCache.clear()
 }
 
 /**
- * Invalidate specific cache entry
+ * Generic GET request
  */
-export function invalidateCache(urlPattern: RegExp): void {
-  for (const [key] of responseCache) {
-    if (urlPattern.test(key)) {
-      responseCache.delete(key)
-    }
-  }
+export async function get<T>(url: string, useCache = true): Promise<T> {
+  return fetchAPI<T>(url, { method: 'GET' }, useCache)
 }
 
-export const api = {
-  marketplace: {
-    listApps: (params?: { page?: number; per_page?: number; category?: string; search?: string; sort_by?: string }) =>
-      fetchAPI<AppListResponse>(`/marketplace/apps?${new URLSearchParams(params as Record<string, string>)}`),
-    getApp: (slug: string) => fetchAPI<AppDetail>(`/marketplace/apps/${encodeURIComponent(slug)}`),
-    listCategories: () => fetchAPI<CategoryList>('/marketplace/categories', {}, true),
-    getAppStats: (slug: string) => fetchAPI<{ views_24h: number; installs_24h: number; total_installs: number }>(`/marketplace/apps/${encodeURIComponent(slug)}/stats`),
+/**
+ * Generic POST request
+ */
+export async function post<T>(url: string, body: unknown): Promise<T> {
+  return fetchAPI<T>(url, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, false)
+}
+
+/**
+ * Generic PUT request
+ */
+export async function put<T>(url: string, body: unknown): Promise<T> {
+  return fetchAPI<T>(url, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  }, false)
+}
+
+/**
+ * Generic DELETE request
+ */
+export async function del<T>(url: string): Promise<T> {
+  return fetchAPI<T>(url, { method: 'DELETE' }, false)
+}
+
+// Marketplace API
+export const marketplace = {
+  listApps: (params?: { page?: number; per_page?: number; category?: string; search?: string; sort_by?: string }): Promise<AppListResponse> => {
+    const searchParams = new URLSearchParams()
+    if (params?.page) searchParams.set('page', params.page.toString())
+    if (params?.per_page) searchParams.set('per_page', params.per_page.toString())
+    if (params?.category) searchParams.set('category', params.category)
+    if (params?.search) searchParams.set('search', params.search)
+    if (params?.sort_by) searchParams.set('sort_by', params.sort_by)
+    
+    const query = searchParams.toString()
+    return get<AppListResponse>(`/marketplace/apps${query ? `?${query}` : ''}`)
   },
   
-  admin: {
-    createApp: (data: any, signature?: string) =>
-      fetchAPI('/admin/apps', {
-        method: 'POST',
-        headers: signature ? { 'X-Request-Signature': signature } : {},
-        body: JSON.stringify(data),
-      }, false),
-    
-    updateApp: (slug: string, data: any, signature?: string) =>
-      fetchAPI(`/admin/apps/${encodeURIComponent(slug)}`, {
-        method: 'PUT',
-        headers: signature ? { 'X-Request-Signature': signature } : {},
-        body: JSON.stringify(data),
-      }, false),
-    
-    deleteApp: (slug: string, signature?: string) =>
-      fetchAPI(`/admin/apps/${encodeURIComponent(slug)}`, {
-        method: 'DELETE',
-        headers: signature ? { 'X-Request-Signature': signature } : {},
-      }, false),
-    
-    publishApp: (slug: string) =>
-      fetchAPI(`/admin/apps/${encodeURIComponent(slug)}/publish`, {
-        method: 'PATCH',
-      }, false),
-    
-    unpublishApp: (slug: string) =>
-      fetchAPI(`/admin/apps/${encodeURIComponent(slug)}/unpublish`, {
-        method: 'PATCH',
-      }, false),
-    
-    generateSignature: (payload: string) =>
-      fetchAPI('/admin/generate-signature', {
-        method: 'POST',
-        body: JSON.stringify({ payload }),
-      }, false),
-  },
+  getApp: (slug: string): Promise<AppDetail> => 
+    get<AppDetail>(`/marketplace/apps/${slug}`),
+  
+  listCategories: (): Promise<CategoryList> => 
+    get<CategoryList>('/marketplace/categories'),
+  
+  getAppStats: (slug: string): Promise<{ views: number; installs: number; rating: number }> => 
+    get<{ views: number; installs: number; rating: number }>(`/marketplace/apps/${slug}/stats`),
 }
 
-// Health check utility
-export async function checkHealth(): Promise<{ healthy: boolean; version?: string }> {
-  try {
-    const response = await fetch(`${API_BASE}/health`, {
-      method: 'GET',
-      cache: 'no-cache',
-    })
-    
-    if (!response.ok) {
-      return { healthy: false }
-    }
-    
-    const data = await response.json()
-    return { healthy: data.status === 'healthy', version: data.version }
-  } catch {
-    return { healthy: false }
-  }
+// Admin API
+export const admin = {
+  login: (email: string, password: string): Promise<{ token: string }> => 
+    post<{ token: string }>('/admin/auth/login', { email, password }),
+  
+  listApps: (): Promise<AppListResponse> => 
+    get<AppListResponse>('/admin/apps', false),
+  
+  createApp: (data: unknown): Promise<AppDetail> => 
+    post<AppDetail>('/admin/apps', data),
+  
+  updateApp: (slug: string, data: unknown): Promise<AppDetail> => 
+    put<AppDetail>(`/admin/apps/${slug}`, data),
+  
+  deleteApp: (slug: string): Promise<void> => 
+    del<void>(`/admin/apps/${slug}`),
 }
+
+// Health API
+export const health = {
+  check: (): Promise<{ status: string; timestamp: string }> => 
+    get<{ status: string; timestamp: string }>('/health', false),
+  
+  detailed: (): Promise<unknown> => 
+    get<unknown>('/health/detailed', false),
+}
+
+// Export main API object
+export const api = {
+  get,
+  post,
+  put,
+  delete: del,
+  marketplace,
+  admin,
+  health,
+  clearCache: clearAPICache,
+}
+
+export default api

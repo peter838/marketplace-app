@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { useDebounce, useDebouncedCallback } from '../hooks/useDebounce'
-import { useLocalStorage, useSessionStorage } from '../hooks/useLocalStorage'
+import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useAsync } from '../hooks/useAsync'
 
 // Mock timers for debounce tests
@@ -19,43 +19,46 @@ describe('useDebounce', () => {
     expect(result.current).toBe('initial')
   })
 
-  it('should debounce value updates', () => {
+  it('should debounce value changes', () => {
     const { result, rerender } = renderHook(
-      ({ value, delay }) => useDebounce(value, delay),
-      { initialProps: { value: 'initial', delay: 500 } }
+      ({ value }) => useDebounce(value, 500),
+      { initialProps: { value: 'initial' } }
     )
 
-    // Update value
-    rerender({ value: 'updated', delay: 500 })
-    expect(result.current).toBe('initial') // Still initial value
+    rerender({ value: 'changed' })
+    expect(result.current).toBe('initial') // Should still be initial
 
-    // Fast forward timers
     act(() => {
       vi.advanceTimersByTime(500)
     })
 
-    expect(result.current).toBe('updated')
+    expect(result.current).toBe('changed')
   })
 
-  it('should reset timer on rapid updates', () => {
+  it('should reset timer on rapid changes', () => {
     const { result, rerender } = renderHook(
-      ({ value, delay }) => useDebounce(value, delay),
-      { initialProps: { value: 'initial', delay: 500 } }
+      ({ value }) => useDebounce(value, 500),
+      { initialProps: { value: 'initial' } }
     )
 
-    // Multiple rapid updates
-    rerender({ value: 'update1', delay: 500 })
-    act(() => vi.advanceTimersByTime(300))
-    
-    rerender({ value: 'update2', delay: 500 })
-    act(() => vi.advanceTimersByTime(300))
-    
+    rerender({ value: 'change1' })
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+
+    rerender({ value: 'change2' })
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+
     // Should still be initial because timer was reset
     expect(result.current).toBe('initial')
-    
-    // Complete the delay
-    act(() => vi.advanceTimersByTime(500))
-    expect(result.current).toBe('update2')
+
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+
+    expect(result.current).toBe('change2')
   })
 })
 
@@ -68,100 +71,106 @@ describe('useDebouncedCallback', () => {
     vi.useRealTimers()
   })
 
-  it('should return a debounced function', () => {
+  it('should debounce callback execution', () => {
     const callback = vi.fn()
     const { result } = renderHook(() => useDebouncedCallback(callback, 500))
 
-    // Should return a function
-    expect(typeof result.current).toBe('function')
-  })
+    result.current('arg1')
+    result.current('arg2')
+    result.current('arg3')
 
-  it('should delay callback execution', () => {
-    const callback = vi.fn()
-    const { result } = renderHook(() => useDebouncedCallback(callback, 500))
-
-    // Call the debounced function
-    act(() => {
-      result.current('test-arg')
-    })
-
-    // Should not be called immediately
     expect(callback).not.toHaveBeenCalled()
 
-    // Fast forward
     act(() => {
       vi.advanceTimersByTime(500)
     })
 
-    // Now should be called
     expect(callback).toHaveBeenCalledTimes(1)
-    expect(callback).toHaveBeenCalledWith('test-arg')
+    expect(callback).toHaveBeenCalledWith('arg3')
   })
 })
 
 describe('useLocalStorage', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    localStorage.clear()
   })
 
-  it('should initialize with default value', () => {
-    vi.mocked(localStorage.getItem).mockReturnValue(null)
+  it('should return initial value when localStorage is empty', () => {
     const { result } = renderHook(() => useLocalStorage('test-key', 'default'))
     expect(result.current[0]).toBe('default')
   })
 
   it('should read existing value from localStorage', () => {
-    vi.mocked(localStorage.getItem).mockReturnValue(JSON.stringify('stored-value'))
+    localStorage.setItem('test-key', JSON.stringify('stored-value'))
     const { result } = renderHook(() => useLocalStorage('test-key', 'default'))
     expect(result.current[0]).toBe('stored-value')
   })
 
-  it('should update localStorage when value changes', () => {
-    vi.mocked(localStorage.getItem).mockReturnValue(null)
-    const { result } = renderHook(() => useLocalStorage('test-key', 'initial'))
+  it('should update localStorage when value changes', async () => {
+    const { result } = renderHook(() => useLocalStorage('test-key', 'default'))
 
     act(() => {
-      result.current[1]('updated')
+      result.current[1]('new-value')
     })
 
-    expect(result.current[0]).toBe('updated')
-    expect(localStorage.setItem).toHaveBeenCalledWith('test-key', JSON.stringify('updated'))
+    // Wait for state update
+    await waitFor(() => {
+      expect(result.current[0]).toBe('new-value')
+    })
+    
+    // localStorage should be updated
+    expect(localStorage.getItem('test-key')).toBe(JSON.stringify('new-value'))
   })
 
   it('should handle JSON parsing errors gracefully', () => {
-    vi.mocked(localStorage.getItem).mockReturnValue('invalid-json')
-    const { result } = renderHook(() => useLocalStorage('test-key', 'fallback'))
-    expect(result.current[0]).toBe('fallback')
+    localStorage.setItem('test-key', 'invalid-json')
+    const { result } = renderHook(() => useLocalStorage('test-key', 'default'))
+    expect(result.current[0]).toBe('default')
+  })
+
+  it('should handle complex objects', async () => {
+    interface TestValue {
+      count: number
+      items: string[]
+    }
+    const defaultValue: TestValue = { count: 0, items: [] }
+    const { result } = renderHook(() => useLocalStorage<TestValue>('test-key', defaultValue))
+
+    act(() => {
+      result.current[1]({ count: 5, items: ['a', 'b'] })
+    })
+
+    await waitFor(() => {
+      expect(result.current[0]).toEqual({ count: 5, items: ['a', 'b'] })
+    })
   })
 })
 
 describe('useAsync', () => {
-  it('should return initial state', () => {
-    const asyncFn = vi.fn().mockResolvedValue('data')
+  it('should handle successful async operation', async () => {
+    const asyncFn = vi.fn().mockResolvedValue('success')
     const { result } = renderHook(() => useAsync(asyncFn))
 
+    expect(result.current.isLoading).toBe(false)
     expect(result.current.data).toBeNull()
     expect(result.current.error).toBeNull()
-    expect(result.current.isLoading).toBe(false)
-  })
-
-  it('should execute async function', async () => {
-    const asyncFn = vi.fn().mockResolvedValue('data')
-    const { result } = renderHook(() => useAsync(asyncFn))
 
     act(() => {
-      result.current.execute()
+      result.current.execute('arg')
     })
 
     expect(result.current.isLoading).toBe(true)
 
     await waitFor(() => {
-      expect(result.current.data).toBe('data')
       expect(result.current.isLoading).toBe(false)
     })
+
+    expect(result.current.data).toBe('success')
+    expect(result.current.error).toBeNull()
+    expect(asyncFn).toHaveBeenCalledWith('arg')
   })
 
-  it('should handle errors', async () => {
+  it('should handle async errors', async () => {
     const error = new Error('Test error')
     const asyncFn = vi.fn().mockRejectedValue(error)
     const { result } = renderHook(() => useAsync(asyncFn))
@@ -171,13 +180,15 @@ describe('useAsync', () => {
     })
 
     await waitFor(() => {
-      expect(result.current.error).toEqual(error)
       expect(result.current.isLoading).toBe(false)
     })
+
+    expect(result.current.error).toBe(error)
+    expect(result.current.data).toBeNull()
   })
 
   it('should reset state', async () => {
-    const asyncFn = vi.fn().mockResolvedValue('data')
+    const asyncFn = vi.fn().mockResolvedValue('success')
     const { result } = renderHook(() => useAsync(asyncFn))
 
     act(() => {
@@ -185,7 +196,7 @@ describe('useAsync', () => {
     })
 
     await waitFor(() => {
-      expect(result.current.data).toBe('data')
+      expect(result.current.data).toBe('success')
     })
 
     act(() => {

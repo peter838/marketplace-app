@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { 
   Activity, 
   Cpu, 
-  HardDrive, 
   Database, 
   Server,
   AlertCircle,
@@ -13,7 +12,7 @@ import { api } from '../../../utils/api'
 
 interface HealthComponent {
   status: string
-  [key: string]: any
+  [key: string]: unknown
 }
 
 interface SystemHealthData {
@@ -83,7 +82,7 @@ export const SystemHealth = () => {
 
   const fetchHealth = async () => {
     try {
-      const response = await api.get('/admin/dashboard/health')
+      const response = await api.health.detailed() as SystemHealthData
       setHealth(response)
       setError(null)
     } catch (err) {
@@ -107,148 +106,92 @@ export const SystemHealth = () => {
     )
   }
 
-  if (error || !health) {
+  if (error) {
     return (
-      <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-red-700">
-        {error || 'Failed to load system health'}
+      <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+        <div className="flex items-center gap-2 text-red-700">
+          <AlertCircle className="w-5 h-5" />
+          <span>{error}</span>
+        </div>
       </div>
     )
   }
 
-  const formatDuration = (seconds: number) => {
+  if (!health) return null
+
+  const formatUptime = (seconds: number) => {
     const hours = Math.floor(seconds / 3600)
     const minutes = Math.floor((seconds % 3600) / 60)
     return `${hours}h ${minutes}m`
   }
 
-  const formatBytes = (bytes: number) => {
-    const mb = bytes / 1024 / 1024
-    return `${mb.toFixed(1)} MB`
+  const getMetricValue = (component: HealthComponent | undefined, key: string): string => {
+    if (!component || !(key in component)) return 'N/A'
+    const value = component[key]
+    if (typeof value === 'number') return value.toString()
+    if (typeof value === 'string') return value
+    return 'N/A'
   }
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900">System Health</h2>
-          <p className="text-gray-500">
-            Last updated: {new Date(health.timestamp).toLocaleString()}
-          </p>
+        <h2 className="text-xl font-semibold">System Health</h2>
+        <div className="flex items-center gap-4">
+          <span className="text-sm text-gray-500">
+            Uptime: {formatUptime(health.uptime_seconds)}
+          </span>
+          <StatusBadge status={health.status} />
         </div>
-        <StatusBadge status={health.status} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {/* API Status */}
         <MetricCard 
-          title="API Server" 
+          title="API Status" 
           icon={Server}
           status={health.components.api?.status}
         >
-          {health.components.api && (
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Uptime</span>
-                <span className="font-medium">{formatDuration(health.uptime_seconds)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">CPU</span>
-                <span className="font-medium">{health.components.api.cpu_percent?.toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Memory</span>
-                <span className="font-medium">{formatBytes(health.components.api.memory_mb * 1024 * 1024)}</span>
-              </div>
-            </div>
-          )}
+          <div className="text-sm text-gray-600">
+            <p>Response time: {getMetricValue(health.components.api, 'response_time_ms')}ms</p>
+          </div>
         </MetricCard>
 
-        {/* System Status */}
-        <MetricCard title="System" icon={Cpu}>
-          {health.components.system && (
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">CPU Usage</span>
-                <span className="font-medium">{health.components.system.cpu_percent?.toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Memory</span>
-                <span className="font-medium">{health.components.system.memory_percent?.toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Disk</span>
-                <span className="font-medium">{health.components.system.disk_usage_percent?.toFixed(1)}%</span>
-              </div>
-            </div>
-          )}
+        <MetricCard 
+          title="System" 
+          icon={Cpu}
+          status={health.components.system?.status}
+        >
+          <div className="text-sm text-gray-600">
+            <p>Memory: {getMetricValue(health.components.system, 'memory_usage')}</p>
+            <p>CPU: {getMetricValue(health.components.system, 'cpu_usage')}</p>
+          </div>
         </MetricCard>
 
-        {/* Cache Status */}
-        <MetricCard title="Cache" icon={Activity}>
-          {health.components.cache && (
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Hit Rate</span>
-                <span className="font-medium">{(health.components.cache.hit_rate * 100)?.toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Total Keys</span>
-                <span className="font-medium">{health.components.cache.total_keys}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Memory</span>
-                <span className="font-medium">{formatBytes(health.components.cache.memory_usage_bytes)}</span>
-              </div>
-            </div>
-          )}
+        <MetricCard 
+          title="Database" 
+          icon={Database}
+          status={health.components.database?.status}
+        >
+          <div className="text-sm text-gray-600">
+            <p>Connections: {getMetricValue(health.components.database, 'active_connections')}</p>
+          </div>
         </MetricCard>
 
-        {/* Database Status */}
-        <MetricCard title="Database" icon={Database}>
-          {health.components.database && (
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Connections</span>
-                <span className="font-medium">
-                  {health.components.database.active_connections} / {health.components.database.max_connections}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Utilization</span>
-                <span className="font-medium">{health.components.database.utilization_percent?.toFixed(1)}%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Success Rate</span>
-                <span className="font-medium">{health.components.database.success_rate?.toFixed(1)}%</span>
-              </div>
-            </div>
-          )}
+        <MetricCard 
+          title="Cache" 
+          icon={Activity}
+          status={health.components.cache?.status}
+        >
+          <div className="text-sm text-gray-600">
+            <p>Hit rate: {getMetricValue(health.components.cache, 'hit_rate')}%</p>
+          </div>
         </MetricCard>
+      </div>
 
-        {/* Query Stats */}
-        <MetricCard title="Query Performance" icon={Clock}>
-          {health.components.queries && (
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-500">Total Queries</span>
-                <span className="font-medium">{health.components.queries.total_queries}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Avg Duration</span>
-                <span className="font-medium">{health.components.queries.avg_duration_ms?.toFixed(2)}ms</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Slow Queries</span>
-                <span className={`font-medium ${health.components.queries.slow_queries > 0 ? 'text-red-600' : ''}`}>
-                  {health.components.queries.slow_queries}
-                </span>
-              </div>
-            </div>
-          )}
-        </MetricCard>
+      <div className="text-sm text-gray-500 flex items-center gap-2">
+        <Clock className="w-4 h-4" />
+        Last updated: {new Date(health.timestamp).toLocaleString()}
       </div>
     </div>
   )
 }
-
-export default SystemHealth

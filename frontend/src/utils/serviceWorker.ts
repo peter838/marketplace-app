@@ -10,6 +10,19 @@ interface SWConfig {
   onOnline?: () => void
 }
 
+// Extend ServiceWorkerRegistration for background sync
+declare global {
+  interface ServiceWorkerRegistration {
+    sync?: {
+      register(tag: string): Promise<void>
+    }
+  }
+  
+  interface Window {
+    SyncManager?: unknown
+  }
+}
+
 /**
  * Register the service worker
  */
@@ -141,8 +154,11 @@ export async function requestBackgroundSync(): Promise<boolean> {
 
   try {
     const registration = await navigator.serviceWorker.ready
-    await registration.sync.register('sync-forms')
-    return true
+    if (registration.sync) {
+      await registration.sync.register('sync-forms')
+      return true
+    }
+    return false
   } catch (error) {
     console.error('[SW] Background sync registration failed:', error)
     return false
@@ -160,7 +176,6 @@ export async function sendMessageToSW(message: unknown): Promise<unknown> {
   const registration = await navigator.serviceWorker.ready
   return new Promise((resolve, reject) => {
     const channel = new MessageChannel()
-    
     channel.port1.onmessage = (event) => {
       if (event.data.error) {
         reject(event.data.error)
@@ -168,11 +183,35 @@ export async function sendMessageToSW(message: unknown): Promise<unknown> {
         resolve(event.data)
       }
     }
-
+    
     if (registration.active) {
       registration.active.postMessage(message, [channel.port2])
     } else {
-      reject(new Error('Service Worker not active'))
+      reject(new Error('Service worker not active'))
     }
   })
+}
+
+/**
+ * Skip waiting and activate the new service worker immediately
+ */
+export async function skipWaiting(): Promise<void> {
+  if ('serviceWorker' in navigator) {
+    const registration = await navigator.serviceWorker.ready
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+    }
+  }
+}
+
+/**
+ * Check for service worker updates
+ */
+export async function checkForUpdates(): Promise<boolean> {
+  if ('serviceWorker' in navigator) {
+    const registration = await navigator.serviceWorker.ready
+    await registration.update()
+    return registration.installing !== null || registration.waiting !== null
+  }
+  return false
 }

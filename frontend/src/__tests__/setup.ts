@@ -40,12 +40,19 @@ Object.defineProperty(window, 'IntersectionObserver', {
   value: MockIntersectionObserver,
 })
 
-// Mock localStorage
+// Mock localStorage with actual storage
+const localStorageStore: Record<string, string> = {}
 const localStorageMock = {
-  getItem: vi.fn(),
-  setItem: vi.fn(),
-  removeItem: vi.fn(),
-  clear: vi.fn(),
+  getItem: vi.fn((key: string) => localStorageStore[key] || null),
+  setItem: vi.fn((key: string, value: string) => {
+    localStorageStore[key] = value
+  }),
+  removeItem: vi.fn((key: string) => {
+    delete localStorageStore[key]
+  }),
+  clear: vi.fn(() => {
+    Object.keys(localStorageStore).forEach(key => delete localStorageStore[key])
+  }),
 }
 
 Object.defineProperty(window, 'localStorage', {
@@ -53,7 +60,28 @@ Object.defineProperty(window, 'localStorage', {
   value: localStorageMock,
 })
 
+// Mock sessionStorage with actual storage
+const sessionStorageStore: Record<string, string> = {}
+const sessionStorageMock = {
+  getItem: vi.fn((key: string) => sessionStorageStore[key] || null),
+  setItem: vi.fn((key: string, value: string) => {
+    sessionStorageStore[key] = value
+  }),
+  removeItem: vi.fn((key: string) => {
+    delete sessionStorageStore[key]
+  }),
+  clear: vi.fn(() => {
+    Object.keys(sessionStorageStore).forEach(key => delete sessionStorageStore[key])
+  }),
+}
+
 Object.defineProperty(window, 'sessionStorage', {
   writable: true,
-  value: { ...localStorageMock },
+  value: sessionStorageMock,
+})
+
+// Clear storage before each test
+beforeEach(() => {
+  localStorageMock.clear()
+  sessionStorageMock.clear()
 })
