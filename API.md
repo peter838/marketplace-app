@@ -3,7 +3,8 @@
 ## Base URL
 
 - Development: `http://localhost:8000`
-- Production: `https://your-domain.vercel.app`
+- Staging: `https://staging-marketplace.sourcesage.co`
+- Production: `https://marketplace.sourcesage.co`
 
 ## Authentication
 
@@ -19,6 +20,20 @@ Admin endpoints require an API key:
 Authorization: Bearer <admin_api_key>
 X-Request-Signature: <signature> (optional but recommended)
 ```
+
+### API Key for Third-Party Integrations
+Third-party integrations can use API keys:
+```
+X-API-Key: <api_key>
+```
+
+## API Versioning
+
+The API supports versioning via URL prefix:
+- Current: `/api/v1/` (default)
+- Legacy: `/` (backward compatible)
+
+Version is selected via `Accept-Version` header or URL prefix.
 
 ## Endpoints
 
@@ -42,6 +57,51 @@ Kubernetes liveness probe.
 
 #### GET /health/detailed
 Detailed health check with all dependencies.
+```json
+{
+  "status": "healthy",
+  "timestamp": "2026-03-07T16:00:00Z",
+  "checks": {
+    "database": {"status": "healthy", "latency_ms": 5},
+    "cache": {"status": "healthy", "latency_ms": 2},
+    "external_apis": {"status": "healthy"}
+  }
+}
+```
+
+### Batch Operations
+
+#### POST /batch/execute
+Execute multiple operations in a single request.
+
+**Request:**
+```json
+{
+  "operations": [
+    {"id": "1", "method": "GET", "path": "/marketplace/apps/app-1"},
+    {"id": "2", "method": "GET", "path": "/marketplace/apps/app-2"}
+  ],
+  "sequential": false,
+  "continue_on_error": true
+}
+```
+
+**Response:**
+```json
+{
+  "results": [
+    {"id": "1", "status": 200, "body": {...}, "duration_ms": 45},
+    {"id": "2", "status": 200, "body": {...}, "duration_ms": 38}
+  ],
+  "total_duration_ms": 52,
+  "success_count": 2,
+  "error_count": 0
+}
+```
+
+**Limits:**
+- Maximum 50 operations per batch
+- Maximum payload size: 10MB
 
 ### Marketplace
 
@@ -52,7 +112,7 @@ List published apps with filtering and pagination.
 - `page` (int): Page number (default: 1)
 - `per_page` (int): Items per page (default: 12, max: 50)
 - `category` (string): Filter by category slug
-- `search` (string): Search query
+- `search` (string): Search query (max 100 chars)
 - `sort_by` (string): Sort by `newest`, `top_rated`, or `most_installed`
 
 **Response:**
@@ -96,6 +156,11 @@ Update an existing app.
 #### DELETE /admin/apps/{slug}
 Delete an app.
 
+**Requires:** Request signature in production
+```
+X-Request-Signature: <timestamp>:<signature>
+```
+
 #### PATCH /admin/apps/{slug}/publish
 Publish an app.
 
@@ -110,15 +175,37 @@ Generate a request signature for admin operations.
 #### GET /metrics
 Prometheus-compatible metrics endpoint.
 
+**Response:** Plain text in Prometheus exposition format
+```
+# HELP marketplace_requests_total Total requests
+# TYPE marketplace_requests_total counter
+marketplace_requests_total{method="GET",endpoint="/health",status_code="200"} 1024
+
+# HELP marketplace_request_latency_seconds Request latency
+# TYPE marketplace_request_latency_seconds histogram
+marketplace_request_latency_seconds_bucket{le="0.1"} 950
+```
+
 ## Error Responses
 
 All errors follow this format:
 ```json
 {
   "error": "Error message",
-  "request_id": "abc123"
+  "error_code": "ERROR_CODE",
+  "request_id": "abc123",
+  "details": {}
 }
 ```
+
+**Error Codes:**
+- `INVALID_REQUEST`: Malformed request
+- `UNAUTHORIZED`: Authentication required
+- `FORBIDDEN`: Permission denied
+- `NOT_FOUND`: Resource not found
+- `RATE_LIMITED`: Too many requests
+- `VALIDATION_ERROR`: Input validation failed
+- `INTERNAL_ERROR`: Server error
 
 **Status Codes:**
 - 200: Success
@@ -130,11 +217,13 @@ All errors follow this format:
 - 422: Validation Error
 - 429: Rate Limited
 - 500: Internal Server Error
+- 503: Service Unavailable
 
 ## Rate Limiting
 
 - Public endpoints: 100 requests/minute
 - Admin endpoints: 30 requests/minute
+- Batch operations: 10 requests/minute
 
 Rate limit headers are included in responses:
 ```
@@ -151,3 +240,112 @@ All responses include these security headers:
 - `X-XSS-Protection: 1; mode=block`
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Content-Security-Policy: ...`
+- `Strict-Transport-Security: max-age=31536000` (production only)
+
+## Request ID
+
+Each request is assigned a unique ID:
+- Passed via `X-Request-ID` header
+- Returned in response headers
+- Included in error responses
+- Used for tracing and debugging
+
+## Pagination
+
+List endpoints use cursor-based or offset pagination:
+
+**Offset Pagination:**
+```
+GET /marketplace/apps?page=2&per_page=20
+```
+
+**Response:**
+```json
+{
+  "items": [...],
+  "total": 100,
+  "page": 2,
+  "per_page": 20,
+  "pages": 5,
+  "has_next": true,
+  "has_prev": true
+}
+```
+
+## Webhooks
+
+### Signature Verification
+
+Webhooks include a signature header:
+```
+X-Webhook-Signature: sha256=<signature>
+```
+
+Verify using:
+```python
+import hmac
+import hashlib
+
+expected = hmac.new(
+    webhook_secret.encode(),
+    payload.encode(),
+    hashlib.sha256
+).hexdigest()
+
+if not hmac.compare_digest(f"sha256={expected}", signature):
+    raise ValueError("Invalid signature")
+```
+
+## SDK Examples
+
+### JavaScript/TypeScript
+```typescript
+// Initialize client
+const client = new MarketplaceClient({
+  baseURL: 'https://marketplace.sourcesage.co',
+  apiKey: 'your-api-key'
+});
+
+// List apps
+const apps = await client.apps.list({
+  category: 'productivity',
+  page: 1
+});
+
+// Batch operations
+const results = await client.batch.execute([
+  { id: '1', method: 'GET', path: '/marketplace/apps/app-1' },
+  { id: '2', method: 'GET', path: '/marketplace/apps/app-2' }
+]);
+```
+
+### Python
+```python
+from marketplace import Client
+
+client = Client(api_key="your-api-key")
+
+# List apps
+apps = client.apps.list(category="productivity")
+
+# Batch operations
+results = client.batch.execute([
+    {"id": "1", "method": "GET", "path": "/marketplace/apps/app-1"},
+    {"id": "2", "method": "GET", "path": "/marketplace/apps/app-2"}
+])
+```
+
+## Changelog
+
+### v0.2.0 (2026-03-07)
+- Added batch operations endpoint
+- Added Prometheus metrics endpoint
+- Added distributed tracing support
+- Added IP allowlist for admin endpoints
+- Enhanced rate limiting with user-based limits
+
+### v0.1.0 (2026-03-01)
+- Initial API release
+- Basic marketplace endpoints
+- Admin operations
+- Health checks

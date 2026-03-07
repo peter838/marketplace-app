@@ -19,7 +19,9 @@ from app.core.sentry import init_sentry
 from app.core.logging import setup_logging, get_logger, RequestLogger
 from app.core.health import health_checker, HealthStatus
 from app.core.request_limits import RequestSizeLimitMiddleware
-from app.api import marketplace, admin
+from app.core.ip_allowlist import IPAllowlistMiddleware
+from app.core.tracing import init_tracing, TracingMiddleware
+from app.api import marketplace, admin, batch
 
 # Setup logging
 setup_logging()
@@ -39,6 +41,9 @@ async def lifespan(app: FastAPI):
     
     # Initialize Sentry
     init_sentry()
+    
+    # Initialize distributed tracing
+    init_tracing()
     
     yield
     
@@ -62,6 +67,18 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 # Add request size limit middleware
 app.add_middleware(RequestSizeLimitMiddleware, max_size=10 * 1024 * 1024)
 
+# Add distributed tracing middleware
+app.add_middleware(TracingMiddleware)
+
+# Add IP allowlist middleware for admin endpoints (if configured)
+admin_allowlist = getattr(settings, 'ADMIN_IP_ALLOWLIST', None)
+if admin_allowlist:
+    app.add_middleware(
+        IPAllowlistMiddleware,
+        allowlist=admin_allowlist,
+        paths=["/admin", "/api/v1/admin"]
+    )
+
 # Add trusted host middleware in production
 if settings.is_production:
     app.add_middleware(
@@ -80,10 +97,14 @@ app.add_middleware(
         "X-Request-ID",
         "X-Request-Signature",
         "X-CSRF-Token",
+        "X-API-Key",
     ],
     expose_headers=[
         "X-Total-Count",
         "X-Request-ID",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
     ],
 )
 
@@ -144,7 +165,7 @@ async def security_headers_middleware(request: Request, call_next):
         "X-XSS-Protection": "1; mode=block",
         "Referrer-Policy": "strict-origin-when-cross-origin",
         "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
-        "Content-Security-Policy": "default-src \x27self\x27; script-src \x27self\x27 \x27unsafe-inline\x27 \x27unsafe-eval\x27; style-src \x27self\x27 \x27unsafe-inline\x27; img-src \x27self\x27 data: https:; font-src \x27self\x27; connect-src \x27self\x27 https://*.supabase.co;",
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://*.supabase.co;",
     }
     
     if settings.is_production:
@@ -241,20 +262,29 @@ async def root():
         "environment": settings.ENVIRONMENT,
         "docs": "/docs" if not settings.is_production else None,
         "health": "/health",
+        "features": {
+            "tracing": True,
+            "batch_operations": True,
+            "ip_allowlist": bool(admin_allowlist),
+        },
     }
 
 
 # Include routers
 app.include_router(marketplace.router)
 app.include_router(admin.router)
+app.include_router(batch.router)
 
 
-# Metrics endpoint (basic)
+# Metrics endpoint (Prometheus-compatible)
 @app.get("/metrics")
 async def metrics():
     """Prometheus-compatible metrics endpoint."""
+    from app.core.monitoring import generate_prometheus_metrics
+    
+    metrics_content = await generate_prometheus_metrics()
     return Response(
-        content="# No metrics implemented yet",
+        content=metrics_content,
         media_type="text/plain"
     )
 

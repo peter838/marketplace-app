@@ -1,53 +1,82 @@
-variable "aws_region" {
-  description = "AWS region"
+# ============================================================================
+# Terraform Variables
+# ============================================================================
+
+variable "project_name" {
+  description = "Name of the project"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "marketplace-app"
 }
 
 variable "environment" {
-  description = "Environment (dev, staging, prod)"
+  description = "Environment (development, staging, production)"
   type        = string
-  default     = "dev"
+  default     = "production"
+  
+  validation {
+    condition     = contains(["development", "staging", "production"], var.environment)
+    error_message = "Environment must be development, staging, or production."
+  }
 }
 
-variable "project_name" {
-  description = "Project name"
+variable "vercel_team_id" {
+  description = "Vercel team ID (optional)"
   type        = string
-  default     = "marketplace-apps"
+  default     = ""
 }
 
-variable "db_instance_class" {
-  description = "RDS instance class"
-  type        = string
-  default     = "db.t3.micro"
-}
-
-variable "db_name" {
-  description = "Database name"
-  type        = string
-  default     = "marketplace_apps"
-}
-
-variable "db_username" {
-  description = "Database username"
-  type        = string
-  default     = "admin"
-}
-
-variable "db_password" {
-  description = "Database password"
+variable "vercel_api_token" {
+  description = "Vercel API token"
   type        = string
   sensitive   = true
 }
 
-variable "redis_node_type" {
-  description = "ElastiCache node type"
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "secret_key" {
-  description = "Secret key for JWT"
+variable "supabase_access_token" {
+  description = "Supabase access token"
   type        = string
   sensitive   = true
+  default     = ""
+}
+
+variable "supabase_project_id" {
+  description = "Existing Supabase project ID (if not creating new)"
+  type        = string
+  default     = ""
+}
+
+variable "upstash_email" {
+  description = "Upstash account email"
+  type        = string
+  default     = ""
+}
+
+variable "upstash_api_key" {
+  description = "Upstash API key"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "domain" {
+  description = "Custom domain for the application"
+  type        = string
+  default     = ""
+}
+
+variable "enable_production_protection" {
+  description = "Enable Vercel authentication for production"
+  type        = bool
+  default     = true
+}
+
+variable "github_repo" {
+  description = "GitHub repository (format: owner/repo)"
+  type        = string
+  default     = ""
+}
+
+variable "alert_email" {
+  description = "Email for infrastructure alerts"
+  type        = string
+  default     = ""
 }

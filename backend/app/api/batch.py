@@ -11,7 +11,7 @@ from app.core.auth import get_current_user
 from app.core.logging import get_logger
 from app.core.tracing import trace_function, start_span
 from app.schemas.marketplace import AppCreate, AppUpdate
-from app.services.marketplace_service import marketplace_service
+from app.services.marketplace_service import get_marketplace_service, MarketplaceService
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/batch", tags=["batch"])
@@ -62,29 +62,12 @@ class BatchResponse(BaseModel):
     error_count: int
 
 
-# Map of paths to handlers
-PATH_HANDLERS = {
-    "/marketplace/apps": {
-        "GET": "list_apps",
-        "POST": "create_app",
-    },
-    "/marketplace/apps/{slug}": {
-        "GET": "get_app",
-        "PUT": "update_app",
-        "PATCH": "patch_app",
-        "DELETE": "delete_app",
-    },
-    "/marketplace/categories": {
-        "GET": "list_categories",
-    },
-}
-
-
 @router.post("/execute", response_model=BatchResponse)
 @trace_function("batch_execute")
 async def execute_batch(
     request: BatchRequest,
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(get_current_user),
+    marketplace_service: MarketplaceService = Depends(get_marketplace_service)
 ) -> BatchResponse:
     """
     Execute multiple operations in a single request.
@@ -112,7 +95,7 @@ async def execute_batch(
         if request.sequential:
             # Execute sequentially
             for operation in request.operations:
-                result = await _execute_operation(operation, current_user)
+                result = await _execute_operation(operation, marketplace_service)
                 results.append(result)
                 
                 if result.error and not request.continue_on_error:
@@ -120,7 +103,7 @@ async def execute_batch(
         else:
             # Execute in parallel
             tasks = [
-                _execute_operation(op, current_user) 
+                _execute_operation(op, marketplace_service) 
                 for op in request.operations
             ]
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -163,7 +146,7 @@ async def execute_batch(
 
 async def _execute_operation(
     operation: BatchOperation, 
-    current_user: Dict
+    marketplace_service: MarketplaceService
 ) -> BatchOperationResponse:
     """Execute a single batch operation."""
     import time
@@ -171,7 +154,7 @@ async def _execute_operation(
     
     try:
         # Route to appropriate handler based on path and method
-        result = await _route_operation(operation, current_user)
+        result = await _route_operation(operation, marketplace_service)
         
         duration = (time.time() - start_time) * 1000
         
@@ -204,7 +187,7 @@ async def _execute_operation(
 
 async def _route_operation(
     operation: BatchOperation,
-    current_user: Dict
+    marketplace_service: MarketplaceService
 ) -> Dict[str, Any]:
     """Route operation to appropriate handler."""
     path = operation.path
@@ -213,18 +196,18 @@ async def _route_operation(
     # Simple routing for marketplace endpoints
     if path == "/marketplace/apps" and method == "GET":
         # List apps
-        apps = await marketplace_service.list_apps()
+        apps = marketplace_service.get_apps()
         return {"status": 200, "body": apps}
     
     elif path == "/marketplace/categories" and method == "GET":
         # List categories
-        categories = await marketplace_service.list_categories()
+        categories = marketplace_service.get_categories()
         return {"status": 200, "body": categories}
     
     elif path.startswith("/marketplace/apps/") and method == "GET":
         # Get single app
         slug = path.split("/")[-1]
-        app = await marketplace_service.get_app_by_slug(slug)
+        app = marketplace_service.get_app_by_slug(slug)
         if app:
             return {"status": 200, "body": app}
         else:

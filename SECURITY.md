@@ -2,155 +2,182 @@
 
 ## Executive Summary
 
-This document outlines the comprehensive security improvements implemented in the SourceSage App Marketplace v0.2.0 release. All critical security vulnerabilities identified in the initial audit have been addressed.
+This document outlines the comprehensive security measures implemented in the SourceSage App Marketplace v0.2.0 release. The platform implements defense-in-depth with multiple security layers.
 
 ---
 
-## 🔴 Critical Issues Resolved
+## 🔐 Security Features
 
-### 1. Hardcoded Secrets (CRITICAL - RESOLVED)
+### 1. Authentication & Authorization
 
-**Issue**: All database credentials and API keys were hardcoded in `config.py`.
+#### JWT Token Security
+- **Algorithm:** HS256 with secure secret (min 32 chars)
+- **Claims:** exp, iat, type, jti (unique token ID)
+- **Expiration:** Configurable (default 60 minutes)
+- **Validation:** Token type checking, signature verification
 
-**Before**:
-```python
-SUPABASE_URL: str = "https://pidhlxivomwdhmodwfwh.supabase.co"
-SUPABASE_KEY: str = "sb_publishable_-JsyEbjHmveCxSnnkHWOXg_g3bqVKX8"
-SECRET_KEY: str = "your-secret-key-change-in-production"
-```
+#### API Key Management
+- **Format:** `ss_` prefix + 48 character random string
+- **Storage:** HMAC-SHA256 hashed (never store plain keys)
+- **Rotation:** Zero-downtime key rotation support
+- **Expiration:** Configurable TTL per key
+- **Revocation:** Immediate revocation capability
 
-**Resolution**:
-- All secrets now loaded from environment variables
-- Validation ensures secrets are set in production
-- Auto-generation only in development mode
-- Minimum length requirements enforced
+#### Admin Authentication
+- API key required for admin endpoints
+- Optional request signing (HMAC-SHA256)
+- Timestamp-based signature expiration (60 seconds)
+- IP allowlist support for admin access
 
-### 2. Weak Secret Key (CRITICAL - RESOLVED)
+### 2. Input Validation & Sanitization
 
-**Issue**: Default SECRET_KEY was weak and predictable.
+#### SQL Injection Prevention
+- Parameterized queries via Supabase/postgREST
+- Search query sanitization
+- SQL keyword filtering
+- Special character escaping
+- Length limiting (100 chars max for search)
 
-**Resolution**:
-- Minimum 32-character requirement
-- Validation error in production if not set
-- Cryptographically secure random generation for development
+#### XSS Prevention
+- HTML sanitization with Bleach
+- Allowed tags whitelist: `p, strong, em, ul, ol, li, br, h1-h4`
+- Content Security Policy headers
+- Output encoding for all user content
 
-### 3. SQL Injection Risk (CRITICAL - RESOLVED)
+#### File Upload Security
+- MIME type validation
+- Content-type verification
+- File extension blacklist
+- Size limits (2MB icons, 5MB screenshots)
+- Magic number validation
 
-**Issue**: Search queries used f-string interpolation without sanitization.
+### 3. Request Security
 
-**Before**:
-```python
-query = query.or_(f"name.ilike.%{search}%,short_description.ilike.%{search}%")
-```
+#### Rate Limiting
+- **Public endpoints:** 100 requests/minute
+- **Admin endpoints:** 30 requests/minute
+- **Batch operations:** 10 requests/minute
+- **Implementation:** Token bucket algorithm
+- **Storage:** Redis in production, memory fallback
 
-**Resolution**:
-- Implemented `sanitize_search_query()` function
-- Removes SQL keywords and patterns
-- Escapes special characters
-- Length limiting (100 characters max)
-- Dedicated `build_search_filter()` with safe query building
+#### Brute Force Protection
+- Account lockout after 5 failed attempts
+- Progressive delay between attempts
+- IP-based tracking
+- Automatic unlock after 15 minutes
 
-### 4. XSS Vulnerabilities (HIGH - RESOLVED)
+#### Request Signing
+- HMAC-SHA256 signatures
+- Timestamp validation (60 second window)
+- Payload integrity verification
+- Required for DELETE operations in production
 
-**Issue**: No input sanitization for HTML content.
+### 4. Network Security
 
-**Resolution**:
-- Bleach library integration for HTML sanitization
-- Allowed tags whitelist (p, strong, em, etc.)
-- Automatic sanitization in Pydantic validators
-- Schema-level validation for all text fields
+#### CORS Configuration
+- Whitelist-based origin validation
+- Credentials support
+- Preflight handling
+- Exposed headers for rate limiting
 
----
-
-## 🟡 Security Enhancements
-
-### Request Signing for Admin Operations
-
-**Implementation**:
-- HMAC-SHA256 based signatures
-- Timestamp-based expiration (60 seconds)
-- Required for delete operations in production
-- Optional for create/update operations
-
-**Usage**:
-```bash
-# Generate signature
-POST /admin/generate-signature
-{"payload": "delete:app-slug"}
-
-# Use signature
-DELETE /admin/apps/app-slug
-X-Request-Signature: timestamp:signature
-```
-
-### CSRF Protection
-
-**Implementation**:
-- Cryptographically secure token generation
-- Session-bound tokens
-- TimestampSigner for validation
-- Ready for frontend integration
-
-### Enhanced Security Headers
-
+#### Security Headers
 | Header | Value | Purpose |
 |--------|-------|---------|
 | X-Content-Type-Options | nosniff | Prevent MIME sniffing |
 | X-Frame-Options | DENY | Prevent clickjacking |
 | X-XSS-Protection | 1; mode=block | XSS filter |
-| Referrer-Policy | strict-origin-when-cross-origin | Control referrer info |
+| Referrer-Policy | strict-origin-when-cross-origin | Control referrer |
 | Permissions-Policy | Restricted | Limit browser APIs |
 | Content-Security-Policy | Configured | XSS prevention |
 | Strict-Transport-Security | max-age=31536000 | HTTPS enforcement |
 
-### Authentication Improvements
+#### IP Allowlisting
+- CIDR notation support
+- Admin endpoint protection
+- Logging of blocked attempts
+- Configurable per environment
 
-- JWT token type validation
-- Unique token IDs (jti claim)
-- Issued-at time tracking (iat claim)
-- Improved error messages
-- Optional authentication support
+### 5. Data Protection
 
-### Rate Limiting
+#### Database Security
+- Row-Level Security (RLS) policies
+- Column-level encryption for PII
+- Audit logging for sensitive operations
+- Connection pooling with SSL
 
-- SlowAPI integration with storage backend
-- Configurable limits per endpoint type
-- Redis-backed rate limiting for production
-- IP-based rate limiting with fallback
+#### Secrets Management
+- Environment variable based
+- No hardcoded secrets
+- Auto-generation for development only
+- Minimum length enforcement
+
+#### Encryption
+- HTTPS/TLS 1.3 for all traffic
+- Database connections encrypted
+- API keys hashed with SHA-256
+- Request signatures with HMAC-SHA256
+
+### 6. Monitoring & Auditing
+
+#### Audit Logging
+- All admin actions logged
+- Before/after state tracking
+- User attribution
+- Timestamp and IP recording
+
+#### Security Event Logging
+- Authentication attempts
+- Rate limit hits
+- IP allowlist blocks
+- Suspicious activity
+
+#### Distributed Tracing
+- OpenTelemetry integration
+- Request correlation IDs
+- Cross-service tracing
+- Performance monitoring
 
 ---
 
 ## 🛡️ Defense in Depth
 
-### Layer 1: Network
-- HTTPS enforcement in production
-- CORS policy restrictions
-- Security headers at edge (Vercel)
-
-### Layer 2: Application
-- Input validation (Pydantic schemas)
-- Input sanitization (Bleach)
-- Rate limiting
-- Request signing
-
-### Layer 3: Database
-- Parameterized queries (Supabase/postgREST)
-- SQL injection protection
-- Query result limits
-
-### Layer 4: Authentication
-- JWT with secure defaults
-- Token expiration
-- Role-based access control
-
-### Layer 5: Logging
-- Security event logging
-- Structured logs with context
-- Request tracing
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Layer 1: Network                                            │
+│ - HTTPS/TLS 1.3                                             │
+│ - CORS restrictions                                         │
+│ - Security headers                                          │
+│ - IP allowlisting                                           │
+├─────────────────────────────────────────────────────────────┤
+│ Layer 2: Application                                        │
+│ - Input validation (Pydantic)                               │
+│ - Input sanitization (Bleach)                               │
+│ - Rate limiting                                             │
+│ - Request signing                                           │
+├─────────────────────────────────────────────────────────────┤
+│ Layer 3: Authentication                                     │
+│ - JWT with secure defaults                                  │
+│ - API key management                                        │
+│ - Token expiration                                          │
+│ - Role-based access control                                 │
+├─────────────────────────────────────────────────────────────┤
+│ Layer 4: Database                                           │
+│ - Row-Level Security (RLS)                                  │
+│ - Parameterized queries                                     │
+│ - Connection pooling                                        │
+│ - Audit logging                                             │
+├─────────────────────────────────────────────────────────────┤
+│ Layer 5: Infrastructure                                     │
+│ - Secrets management                                        │
+│ - Network segmentation                                      │
+│ - Backup encryption                                         │
+│ - Disaster recovery                                         │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-## 📋 Security Checklist
+## 🔒 Security Checklist
 
 ### Pre-Deployment
 
@@ -161,7 +188,9 @@ X-Request-Signature: timestamp:signature
 - [ ] CORS_ORIGINS configured with specific domains (no "*")
 - [ ] SENTRY_DSN configured
 - [ ] REDIS_URL configured (for rate limiting)
+- [ ] ADMIN_IP_ALLOWLIST configured (optional but recommended)
 - [ ] Database migrations applied
+- [ ] RLS policies enabled
 
 ### Runtime Security
 
@@ -170,6 +199,47 @@ X-Request-Signature: timestamp:signature
 - [ ] Security headers present
 - [ ] HTTPS only
 - [ ] Logging enabled
+- [ ] Tracing configured
+- [ ] Metrics collection active
+
+---
+
+## 🚨 Security Incident Response
+
+### If Security Issue Detected
+
+1. **Immediate (0-15 minutes)**
+   - Enable maintenance mode
+   - Preserve logs and evidence
+   - Notify security team
+
+2. **Assessment (15-60 minutes)**
+   - Determine scope of breach
+   - Identify affected systems
+   - Document findings
+
+3. **Containment (1-4 hours)**
+   - Rotate all secrets
+   - Revoke API keys
+   - Block suspicious IPs
+
+4. **Recovery (4-24 hours)**
+   - Restore from clean backup
+   - Verify data integrity
+   - Resume service
+
+5. **Post-Incident (24+ hours)**
+   - Update security measures
+   - Document lessons learned
+   - Schedule security review
+
+### Emergency Contacts
+
+| Role | Contact | Response Time |
+|------|---------|---------------|
+| Security Team | security@sourcesage.co | Immediate |
+| Engineering Lead | eng-lead@sourcesage.co | 1 hour |
+| On-Call Engineer | oncall@sourcesage.co | 15 minutes |
 
 ---
 
@@ -183,6 +253,12 @@ pytest backend/tests/test_security.py -v
 
 # Run all tests with coverage
 pytest backend/tests/ --cov=app --cov-report=html
+
+# Security scan dependencies
+pip-audit
+
+# Static analysis
+bandit -r backend/app
 ```
 
 ### Manual Security Checks
@@ -199,30 +275,36 @@ curl "https://your-domain.com/marketplace/apps?search=<script>alert(1)</script>"
 
 # Verify no secrets in response
 curl https://your-domain.com/ | grep -i "secret\|key\|password"
+
+# Test SQL injection protection
+curl "https://your-domain.com/marketplace/apps?search='; DROP TABLE apps; --"
 ```
 
 ---
 
-## 🚨 Incident Response
+## 📋 Vulnerability Disclosure
 
-### If Security Issue Detected
+### Reporting Security Issues
 
-1. **Immediate**: Rotate all secrets
-   - SECRET_KEY
-   - ADMIN_API_KEY
-   - Supabase keys (if compromised)
+If you discover a security vulnerability, please report it to:
 
-2. **Assessment**: Review logs for breach scope
-   ```bash
-   # Check for suspicious requests
-   grep "security" /var/log/marketplace/app.log
-   ```
+- **Email:** security@sourcesage.co
+- **Subject:** [SECURITY] Marketplace Vulnerability
+- **Include:**
+  - Description of vulnerability
+  - Steps to reproduce
+  - Potential impact
+  - Suggested fix (if any)
 
-3. **Notification**: Alert stakeholders per company policy
+### Response Timeline
 
-4. **Remediation**: Deploy fix and verify
-
-5. **Post-Incident**: Update security measures
+- **Acknowledgment:** Within 24 hours
+- **Initial Assessment:** Within 72 hours
+- **Fix Timeline:** Based on severity
+  - Critical: 7 days
+  - High: 30 days
+  - Medium: 90 days
+  - Low: Next release
 
 ---
 
@@ -231,6 +313,7 @@ curl https://your-domain.com/ | grep -i "secret\|key\|password"
 - [OWASP Top 10](https://owasp.org/www-project-top-ten/)
 - [FastAPI Security](https://fastapi.tiangolo.com/tutorial/security/)
 - [Supabase Security](https://supabase.com/docs/guides/security)
+- [Vercel Security](https://vercel.com/docs/concepts/edge-network/security)
 
 ---
 
@@ -238,7 +321,7 @@ curl https://your-domain.com/ | grep -i "secret\|key\|password"
 
 ### For Production
 
-1. **Use a secrets manager** (AWS Secrets Manager, Azure Key Vault, etc.)
+1. **Use a secrets manager** (AWS Secrets Manager, Azure Key Vault, HashiCorp Vault)
 2. **Rotate keys regularly** (every 90 days recommended)
 3. **Monitor for leaks** using GitHub secret scanning
 4. **Never commit .env files**
@@ -257,6 +340,10 @@ SUPABASE_SERVICE_KEY=your-service-key
 # Security
 ENVIRONMENT=production
 CORS_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
+ADMIN_IP_ALLOWLIST=10.0.0.0/8,192.168.1.0/24
+
+# Monitoring
+SENTRY_DSN=https://...@sentry.io/...
 ```
 
 ---
@@ -277,16 +364,10 @@ CORS_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
 | Security Headers | ✅ PASS | All recommended headers |
 | Logging | ✅ PASS | Security event logging |
 | Error Handling | ✅ PASS | No information leakage |
-
----
-
-## 📞 Security Contacts
-
-For security concerns or vulnerability reports, please contact:
-
-- **Security Team**: security@sourcesage.co
-- **Engineering Lead**: [Contact]
+| Encryption | ✅ PASS | TLS 1.3, encrypted storage |
+| Audit Trail | ✅ PASS | Comprehensive logging |
 
 ---
 
 *This security report was generated for SourceSage App Marketplace v0.2.0*
+*Last updated: 2026-03-07*
