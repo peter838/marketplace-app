@@ -1,287 +1,272 @@
 """
-API Key management with rotation, versioning, and secure storage.
-Supports multiple active keys for zero-downtime rotation.
+API Key Management System for Third-Party Integrations
+
+Provides secure API key generation, validation, and management for external developers.
 """
 import secrets
 import hashlib
 import hmac
 from datetime import datetime, timedelta
-from typing import Optional, Dict, List
+from typing import Optional, Dict, Any, List
+from dataclasses import dataclass, asdict
 from enum import Enum
-from dataclasses import dataclass
+import json
 
-from app.core.logging import get_logger
 from app.core.config import settings
+from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-class KeyStatus(str, Enum):
+class APIKeyPermission(str, Enum):
+    """API key permission scopes."""
+    READ_APPS = "read:apps"
+    READ_CATEGORIES = "read:categories"
+    READ_ANALYTICS = "read:analytics"
+    WRITE_APPS = "write:apps"
+    ADMIN = "admin"
+
+
+class APIKeyStatus(str, Enum):
     """API key status."""
     ACTIVE = "active"
-    ROTATING = "rotating"  # New key generated, old still valid
     REVOKED = "revoked"
     EXPIRED = "expired"
+    SUSPENDED = "suspended"
 
 
 @dataclass
 class APIKey:
-    """API key data structure."""
+    """API Key data model."""
     key_id: str
-    key_hash: str  # Store hash, never the plain key
-    prefix: str  # First 8 chars for identification
-    status: KeyStatus
+    key_hash: str
+    name: str
+    owner_email: str
+    permissions: List[str]
+    status: str
     created_at: datetime
-    expires_at: Optional[datetime] = None
-    last_used_at: Optional[datetime] = None
-    usage_count: int = 0
-    metadata: Optional[Dict] = None
+    expires_at: Optional[datetime]
+    last_used_at: Optional[datetime]
+    rate_limit: int  # requests per minute
+    metadata: Dict[str, Any]
+    
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary (excludes sensitive data)."""
+        return {
+            "key_id": self.key_id,
+            "name": self.name,
+            "owner_email": self.owner_email,
+            "permissions": self.permissions,
+            "status": self.status,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
+            "rate_limit": self.rate_limit,
+            "metadata": self.metadata,
+        }
 
 
 class APIKeyManager:
     """
-    Manages API keys with secure generation, rotation, and validation.
-    Uses HMAC-SHA256 for key hashing.
+    Manages API keys for third-party integrations.
+    
+    Features:
+    - Secure key generation with high entropy
+    - Key hashing for storage (never store raw keys)
+    - Permission-based access control
+    - Rate limiting per key
+    - Key rotation support
+    - Audit logging
     """
     
-    KEY_PREFIX = "ss_"  # SourceSage prefix
-    KEY_LENGTH = 48  # Total key length
-    PREFIX_LENGTH = 8  # Length of visible prefix
+    def __init__(self, storage_backend=None):
+        """Initialize with optional storage backend."""
+        self._storage = storage_backend
+        self._key_prefix = "ss_live_"  # SourceSage live key prefix
+        self._key_bytes = 32  # 256 bits of entropy
     
-    def __init__(self):
-        self._keys: Dict[str, APIKey] = {}  # key_id -> APIKey
-        self._hash_to_key: Dict[str, str] = {}  # key_hash -> key_id
-        self._initialized = False
-    
-    def _generate_key(self) -> tuple[str, str]:
-        """
-        Generate a new API key and its hash.
-        
-        Returns:
-            Tuple of (plain_key, key_hash)
-        """
-        # Generate cryptographically secure random key
-        random_bytes = secrets.token_bytes(32)
-        plain_key = self.KEY_PREFIX + secrets.token_urlsafe(32)[:self.KEY_LENGTH - len(self.KEY_PREFIX)]
-        
-        # Create hash for storage
-        key_hash = hashlib.sha256(plain_key.encode()).hexdigest()
-        
-        return plain_key, key_hash
-    
-    def create_key(
+    def generate_key(
         self,
-        name: Optional[str] = None,
-        expires_in_days: Optional[int] = None,
-        metadata: Optional[Dict] = None,
+        name: str,
+        owner_email: str,
+        permissions: List[str],
+        expires_in_days: Optional[int] = 365,
+        rate_limit: int = 100,
+        metadata: Optional[Dict[str, Any]] = None
     ) -> tuple[str, APIKey]:
         """
-        Create a new API key.
+        Generate a new API key.
         
-        Args:
-            name: Human-readable name for the key
-            expires_in_days: Optional expiration period
-            metadata: Additional metadata
-            
         Returns:
-            Tuple of (plain_key, key_object)
-            IMPORTANT: plain_key is shown ONLY ONCE
+            Tuple of (raw_key, APIKey_object)
+            IMPORTANT: Raw key is only returned once - store it securely!
         """
-        plain_key, key_hash = self._generate_key()
-        key_id = secrets.token_urlsafe(16)
-        prefix = plain_key[:self.PREFIX_LENGTH]
+        # Generate cryptographically secure random key
+        random_bytes = secrets.token_bytes(self._key_bytes)
+        raw_key = self._key_prefix + random_bytes.hex()
         
+        # Create key ID from hash (for lookup without storing full key)
+        key_id = hashlib.sha256(raw_key.encode()).hexdigest()[:16]
+        
+        # Hash the key for storage (use HMAC with secret)
+        key_hash = self._hash_key(raw_key)
+        
+        # Calculate expiration
+        created_at = datetime.utcnow()
         expires_at = None
         if expires_in_days:
-            expires_at = datetime.utcnow() + timedelta(days=expires_in_days)
+            expires_at = created_at + timedelta(days=expires_in_days)
         
+        # Create API key object
         api_key = APIKey(
             key_id=key_id,
             key_hash=key_hash,
-            prefix=prefix,
-            status=KeyStatus.ACTIVE,
-            created_at=datetime.utcnow(),
+            name=name,
+            owner_email=owner_email,
+            permissions=permissions,
+            status=APIKeyStatus.ACTIVE,
+            created_at=created_at,
             expires_at=expires_at,
-            metadata={
-                "name": name,
-                **(metadata or {}),
-            },
+            last_used_at=None,
+            rate_limit=rate_limit,
+            metadata=metadata or {},
         )
         
-        self._keys[key_id] = api_key
-        self._hash_to_key[key_hash] = key_id
+        # Store in backend
+        self._store_key(api_key)
         
         logger.info(
-            f"API key created",
-            extra={"key_id": key_id, "prefix": prefix, "name": name}
+            "API key generated",
+            key_id=key_id,
+            owner=owner_email,
+            permissions=permissions,
         )
         
-        return plain_key, api_key
+        return raw_key, api_key
     
-    def validate_key(self, plain_key: str) -> Optional[APIKey]:
+    def validate_key(self, raw_key: str) -> Optional[APIKey]:
         """
         Validate an API key.
         
-        Args:
-            plain_key: The API key to validate
-            
         Returns:
             APIKey if valid, None otherwise
         """
-        if not plain_key or not plain_key.startswith(self.KEY_PREFIX):
+        if not raw_key.startswith(self._key_prefix):
+            logger.warning("Invalid key prefix")
             return None
         
-        # Calculate hash
-        key_hash = hashlib.sha256(plain_key.encode()).hexdigest()
+        # Calculate key ID for lookup
+        key_id = hashlib.sha256(raw_key.encode()).hexdigest()[:16]
         
-        # Look up key
-        key_id = self._hash_to_key.get(key_hash)
-        if not key_id:
-            return None
-        
-        api_key = self._keys.get(key_id)
+        # Retrieve key from storage
+        api_key = self._get_key(key_id)
         if not api_key:
+            logger.warning("API key not found", key_id=key_id)
             return None
         
         # Check status
-        if api_key.status == KeyStatus.REVOKED:
-            logger.warning(f"Attempt to use revoked key: {key_id}")
+        if api_key.status != APIKeyStatus.ACTIVE:
+            logger.warning(
+                "API key not active",
+                key_id=key_id,
+                status=api_key.status,
+            )
             return None
         
         # Check expiration
         if api_key.expires_at and datetime.utcnow() > api_key.expires_at:
-            api_key.status = KeyStatus.EXPIRED
-            logger.warning(f"Attempt to use expired key: {key_id}")
+            api_key.status = APIKeyStatus.EXPIRED
+            self._store_key(api_key)
+            logger.warning("API key expired", key_id=key_id)
             return None
         
-        # Update usage stats
-        api_key.last_used_at = datetime.utcnow()
-        api_key.usage_count += 1
+        # Verify key hash
+        expected_hash = self._hash_key(raw_key)
+        if not hmac.compare_digest(api_key.key_hash, expected_hash):
+            logger.warning("API key hash mismatch", key_id=key_id)
+            return None
         
+        # Update last used
+        api_key.last_used_at = datetime.utcnow()
+        self._store_key(api_key)
+        
+        logger.debug("API key validated", key_id=key_id)
         return api_key
     
-    def rotate_key(self, key_id: str) -> tuple[str, APIKey]:
-        """
-        Rotate an API key (generate new, mark old as rotating).
-        
-        Args:
-            key_id: ID of the key to rotate
-            
-        Returns:
-            Tuple of (new_plain_key, new_key_object)
-        """
-        old_key = self._keys.get(key_id)
-        if not old_key:
-            raise ValueError(f"Key not found: {key_id}")
-        
-        # Mark old key as rotating (still valid but will be deprecated)
-        old_key.status = KeyStatus.ROTATING
-        
-        # Create new key
-        new_plain_key, new_key = self.create_key(
-            name=old_key.metadata.get("name") if old_key.metadata else None,
-            expires_in_days=90,  # Default 90 days for new keys
-            metadata={
-                **(old_key.metadata or {}),
-                "rotated_from": key_id,
-                "rotated_at": datetime.utcnow().isoformat(),
-            },
-        )
-        
-        logger.info(
-            f"API key rotated",
-            extra={"old_key_id": key_id, "new_key_id": new_key.key_id}
-        )
-        
-        return new_plain_key, new_key
+    def check_permission(self, api_key: APIKey, required_permission: str) -> bool:
+        """Check if API key has required permission."""
+        if APIKeyPermission.ADMIN in api_key.permissions:
+            return True
+        return required_permission in api_key.permissions
     
-    def revoke_key(self, key_id: str, reason: Optional[str] = None) -> bool:
-        """
-        Revoke an API key immediately.
-        
-        Args:
-            key_id: ID of the key to revoke
-            reason: Optional reason for revocation
-            
-        Returns:
-            True if revoked, False if not found
-        """
-        api_key = self._keys.get(key_id)
+    def revoke_key(self, key_id: str, reason: str = "") -> bool:
+        """Revoke an API key."""
+        api_key = self._get_key(key_id)
         if not api_key:
             return False
         
-        api_key.status = KeyStatus.REVOKED
-        if api_key.metadata is None:
-            api_key.metadata = {}
+        api_key.status = APIKeyStatus.REVOKED
+        api_key.metadata["revoked_reason"] = reason
         api_key.metadata["revoked_at"] = datetime.utcnow().isoformat()
-        api_key.metadata["revoke_reason"] = reason
         
-        logger.warning(
-            f"API key revoked",
-            extra={"key_id": key_id, "reason": reason}
-        )
+        self._store_key(api_key)
         
+        logger.info("API key revoked", key_id=key_id, reason=reason)
         return True
     
-    def get_key(self, key_id: str) -> Optional[APIKey]:
-        """Get API key by ID (without the secret)."""
-        return self._keys.get(key_id)
-    
-    def list_keys(
-        self,
-        status: Optional[KeyStatus] = None,
-        include_revoked: bool = False,
-    ) -> List[APIKey]:
+    def rotate_key(self, key_id: str) -> tuple[str, APIKey]:
         """
-        List API keys.
-        
-        Args:
-            status: Filter by status
-            include_revoked: Whether to include revoked keys
-            
-        Returns:
-            List of API keys
-        """
-        keys = list(self._keys.values())
-        
-        if status:
-            keys = [k for k in keys if k.status == status]
-        elif not include_revoked:
-            keys = [k for k in keys if k.status != KeyStatus.REVOKED]
-        
-        return sorted(keys, key=lambda k: k.created_at, reverse=True)
-    
-    def cleanup_expired_keys(self) -> int:
-        """
-        Remove expired keys that have been expired for more than 30 days.
+        Rotate an API key (revoke old, generate new with same permissions).
         
         Returns:
-            Number of keys removed
+            Tuple of (new_raw_key, new_APIKey)
         """
-        cutoff = datetime.utcnow() - timedelta(days=30)
-        to_remove = []
+        old_key = self._get_key(key_id)
+        if not old_key:
+            raise ValueError(f"Key {key_id} not found")
         
-        for key_id, key in self._keys.items():
-            if key.status == KeyStatus.EXPIRED and key.expires_at and key.expires_at < cutoff:
-                to_remove.append(key_id)
+        # Generate new key with same settings
+        raw_key, new_key = self.generate_key(
+            name=old_key.name,
+            owner_email=old_key.owner_email,
+            permissions=old_key.permissions,
+            rate_limit=old_key.rate_limit,
+            metadata={**old_key.metadata, "rotated_from": key_id},
+        )
         
-        for key_id in to_remove:
-            del self._keys[key_id]
-            # Also clean up hash mapping
-            for hash_val, kid in list(self._hash_to_key.items()):
-                if kid == key_id:
-                    del self._hash_to_key[hash_val]
+        # Revoke old key
+        self.revoke_key(key_id, reason="Rotated")
         
-        if to_remove:
-            logger.info(f"Cleaned up {len(to_remove)} expired keys")
-        
-        return len(to_remove)
+        logger.info("API key rotated", old_key_id=key_id, new_key_id=new_key.key_id)
+        return raw_key, new_key
+    
+    def list_keys(self, owner_email: Optional[str] = None) -> List[APIKey]:
+        """List API keys, optionally filtered by owner."""
+        # This would query the database
+        # For now, return empty list (implement with actual storage)
+        return []
+    
+    def _hash_key(self, raw_key: str) -> str:
+        """Hash an API key for secure storage."""
+        # Use HMAC with admin API key as secret
+        secret = settings.ADMIN_API_KEY.encode()
+        return hmac.new(secret, raw_key.encode(), hashlib.sha256).hexdigest()
+    
+    def _store_key(self, api_key: APIKey) -> None:
+        """Store API key in backend."""
+        if self._storage:
+            self._storage.store_api_key(api_key)
+        else:
+            # TODO: Implement Supabase storage
+            pass
+    
+    def _get_key(self, key_id: str) -> Optional[APIKey]:
+        """Retrieve API key from backend."""
+        if self._storage:
+            return self._storage.get_api_key(key_id)
+        # TODO: Implement Supabase retrieval
+        return None
 
 
 # Global instance
 api_key_manager = APIKeyManager()
-
-
-def get_api_key_manager() -> APIKeyManager:
-    """Get the global API key manager instance."""
-    return api_key_manager
