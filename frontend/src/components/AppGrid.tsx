@@ -1,13 +1,23 @@
 import { useEffect } from 'react'
 import { useMarketplace } from '../contexts/MarketplaceContext'
 import AppCard from './AppCard'
+import type { AppSummary } from '../types'
 
-export default function AppGrid() {
+interface AppGridProps {
+  /** Callback when an app card is clicked */
+  onAppClick?: (app: AppSummary, index: number) => void
+}
+
+export default function AppGrid({ onAppClick }: AppGridProps) {
   const { apps, loading, error, fetchApps } = useMarketplace()
 
   useEffect(() => {
     fetchApps(1)
   }, [])
+
+  const handleAppClick = (app: AppSummary, index: number) => {
+    onAppClick?.(app, index)
+  }
 
   if (loading && apps.length === 0) {
     return (
@@ -47,8 +57,10 @@ export default function AppGrid() {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {apps.map((app) => (
-        <AppCard key={app.id} app={app} />
+      {apps.map((app, index) => (
+        <div key={app.id} onClick={() => handleAppClick(app, index)}>
+          <AppCard app={app} />
+        </div>
       ))}
     </div>
   )

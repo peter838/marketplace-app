@@ -4,6 +4,7 @@ Enhanced with security, performance, and monitoring features.
 """
 import time
 import uuid
+import asyncio
 from contextlib import asynccontextmanager
 
 import sentry_sdk
@@ -21,7 +22,8 @@ from app.core.health import health_checker, HealthStatus
 from app.core.request_limits import RequestSizeLimitMiddleware
 from app.core.ip_allowlist import IPAllowlistMiddleware
 from app.core.tracing import init_tracing, TracingMiddleware
-from app.api import marketplace, admin, batch, enhanced
+from app.core.security_headers import SecurityHeadersMiddleware, get_csp_middleware
+from app.api import marketplace, admin, batch, enhanced, analytics
 from app.core.advanced import (
     search_autocomplete,
     webhook_delivery_system,
@@ -75,6 +77,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Add security headers middleware (CSP, HSTS, etc.)
+app.add_middleware(
+    SecurityHeadersMiddleware,
+    enable_hsts=settings.is_production,
+    hsts_max_age=31536000,
+    hsts_include_subdomains=True,
+    hsts_preload=True,
+)
+
 # Add compression middleware
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -112,35 +123,10 @@ app.add_middleware(
         "X-Request-Signature",
         "X-CSRF-Token",
         "X-API-Key",
+        "X-Session-ID",
     ],
     expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
 )
-
-
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    """Add security headers to all responses."""
-    response = await call_next(request)
-    
-    # Security headers
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-    
-    # CSP in production
-    if settings.is_production:
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https:; "
-            "font-src 'self'; "
-            "connect-src 'self' https:;"
-        )
-    
-    return response
 
 
 @app.middleware("http")
@@ -253,6 +239,9 @@ async def root():
             "webhook_delivery": True,
             "bot_detection": True,
             "image_optimization": True,
+            "csp_headers": True,
+            "search_analytics": True,
+            "user_feedback": True,
         },
     }
 
@@ -261,9 +250,8 @@ async def root():
 app.include_router(marketplace.router)
 app.include_router(admin.router)
 app.include_router(batch.router)
-app
-# Include enhanced router
 app.include_router(enhanced.router)
+app.include_router(analytics.router)
 
 
 # Metrics endpoint (Prometheus-compatible)
