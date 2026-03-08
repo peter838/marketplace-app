@@ -127,7 +127,7 @@ export function initWebVitalsTracking(): void {
   // Cumulative Layout Shift
   try {
     let clsValue = 0
-    let clsEntries: PerformanceEntry[] = []
+    const clsEntries: PerformanceEntry[] = []
     
     const clsObserver = new PerformanceObserver((list) => {
       const entries = list.getEntries() as PerformanceEntry[]

@@ -36,7 +36,6 @@ export interface TrendingSearch {
 
 // Session management
 const SESSION_KEY = 'marketplace_session_id'
-const SESSION_DURATION = 24 * 60 * 60 * 1000 // 24 hours
 
 /**
  * Generate or retrieve session ID for anonymous tracking

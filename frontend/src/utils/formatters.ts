@@ -88,7 +88,7 @@ export function markdownToPlainText(markdown: string): string {
     .replace(/#+\s/g, "")
     .replace(/\*\*|__/g, "")
     .replace(/\*|_/g, "")
-    .replace(/\[([^\]]+)\]\([^\)]+\)/g, "\$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/\n/g, " ")
     .trim()
 }

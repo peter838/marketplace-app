@@ -44,7 +44,6 @@ export function useOptimistic<T>(
     error: null,
   });
 
-  const pendingRef = useRef<Promise<void> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   /**

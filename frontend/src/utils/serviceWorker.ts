@@ -113,7 +113,7 @@ export async function sync(tag: string): Promise<boolean> {
 
   try {
     const registration = await navigator.serviceWorker.ready;
-    // @ts-ignore - Background Sync API types
+    // @ts-expect-error - Background Sync API types
     await registration.sync.register(tag);
     return true;
   } catch (error) {

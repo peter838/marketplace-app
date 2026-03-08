@@ -31,7 +31,7 @@ class MockIntersectionObserver {
   
   constructor(callback: IntersectionObserverCallback) {
     // Store callback for testing
-    ;(this as unknown as Record<string, unknown>).callback = callback
+    (this as unknown as Record<string, unknown>).callback = callback
   }
 }
 

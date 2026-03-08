@@ -53,7 +53,7 @@ export function VirtualList<T>({
   const totalHeight = useMemo(() => items.length * itemHeight, [items.length, itemHeight]);
 
   // Calculate visible range
-  const { startIndex, endIndex, virtualItems } = useMemo(() => {
+  const { virtualItems } = useMemo(() => {
     const start = Math.max(0, Math.floor(scrollTop / itemHeight) - overscan);
     const end = Math.min(
       items.length,
@@ -75,7 +75,7 @@ export function VirtualList<T>({
       });
     }
 
-    return { startIndex: start, endIndex: end, virtualItems };
+    return { virtualItems };
   }, [scrollTop, items, itemHeight, containerHeight, overscan]);
 
   // Handle scroll with RAF for smooth performance
@@ -160,7 +160,7 @@ export function useVirtualList({
 }: UseVirtualListOptions): UseVirtualListResult {
   const containerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
-  const [measuredHeights, setMeasuredHeights] = useState<Map<number, number>>(new Map());
+  const [measuredHeights] = useState<Map<number, number>>(new Map());
 
   // Calculate cumulative heights
   const { totalHeight, itemPositions } = useMemo(() => {

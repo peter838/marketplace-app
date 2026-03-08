@@ -9,7 +9,6 @@
 
 /// <reference lib="webworker" />
 
-import { clientsClaim } from 'workbox-core'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching'
 import { registerRoute, NavigationRoute } from 'workbox-routing'
@@ -301,7 +300,7 @@ self.addEventListener('message', (event) => {
  * ============================================
  */
 
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', (_event) => {
   // Let Workbox handle the fetch
   // This event listener is required for the service worker to work
   // but the actual handling is done by workbox-routing
@@ -314,7 +313,7 @@ self.addEventListener('fetch', (event) => {
  */
 
 // Serve offline page for failed navigation requests
-const offlineFallback = async (event: FetchEvent): Promise<Response> => {
+const _offlineFallback = async (_event: FetchEvent): Promise<Response> => {
   try {
     const response = await fetch(event.request)
     return response
