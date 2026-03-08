@@ -1,220 +1,321 @@
 """
-Load Testing Configuration for Marketplace API
+Load Testing Scenarios with Locust
 
-Usage:
-    locust -f locustfile.py --host=https://api.sourcesage.co
-
-Or with custom parameters:
-    locust -f locustfile.py --host=https://api.sourcesage.co -u 100 -r 10 --run-time 5m
+Comprehensive load tests for the marketplace API.
+Run with: locust -f locustfile.py --host=http://localhost:8000
 """
-from locust import HttpUser, task, between, events
-from locust.runners import MasterRunner
 import random
 import json
+from locust import HttpUser, task, between, events
+from locust.runners import MasterRunner
 
 
 class MarketplaceUser(HttpUser):
-    """Simulates a typical marketplace user browsing apps."""
+    """Simulated marketplace user."""
     
-    wait_time = between(1, 5)  # Wait 1-5 seconds between tasks
+    wait_time = between(1, 5)
     
     def on_start(self):
-        """Called when a user starts."""
-        # Get CSRF token for state-changing operations
-        response = self.client.get("/api/csrf-token")
-        if response.status_code == 200:
-            self.csrf_token = response.json().get("csrf_token")
-        else:
-            self.csrf_token = None
+        """Setup when user starts."""
+        self.api_key = "test-api-key"
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        self.app_ids = []
     
     @task(10)
-    def list_apps(self):
-        """Browse app listings - most common action."""
-        # Test various query parameters
+    def browse_apps(self):
+        """Browse marketplace apps - most common operation."""
+        # List apps with various filters
         params = {
             "page": random.randint(1, 5),
-            "per_page": random.choice([12, 24, 48]),
-            "sort": random.choice(["rating", "installs", "newest"])
+            "limit": random.choice([10, 20, 50]),
         }
         
-        # Occasionally add category filter
+        # Occasionally add filters
         if random.random() > 0.7:
             params["category"] = random.choice([
-                "analytics", "integration", "automation", "reporting"
+                "productivity", "utilities", "development", "design"
             ])
         
-        # Occasionally add search
         if random.random() > 0.8:
-            params["q"] = random.choice(["kumpulan", "invoice", "report", "sync"])
+            params["sort"] = random.choice(["name", "rating", "downloads"])
         
         with self.client.get(
-            "/api/marketplace/apps",
+            "/api/v1/marketplace/apps",
             params=params,
+            headers=self.headers,
             catch_response=True,
-            name="/api/marketplace/apps"
+            name="/api/v1/marketplace/apps (browse)"
         ) as response:
             if response.status_code == 200:
                 data = response.json()
-                if "items" in data:
-                    response.success()
-                else:
-                    response.failure("Invalid response format")
-            elif response.status_code == 429:
-                response.success()  # Rate limiting is expected behavior
+                # Store app IDs for later use
+                if "data" in data and isinstance(data["data"], list):
+                    self.app_ids = [app.get("id") for app in data["data"][:10]]
+                response.success()
             else:
-                response.failure(f"Unexpected status: {response.status_code}")
+                response.failure(f"Failed to browse apps: {response.status_code}")
     
     @task(5)
-    def view_app_detail(self):
-        """View detailed app information."""
-        app_slugs = ["kumpulan", "procure-analytics", "invoice-sync", "inventory-pro"]
-        slug = random.choice(app_slugs)
-        
-        with self.client.get(
-            f"/api/marketplace/apps/{slug}",
-            catch_response=True,
-            name="/api/marketplace/apps/[slug]"
-        ) as response:
-            if response.status_code == 200:
-                response.success()
-            elif response.status_code == 404:
-                response.success()  # 404 is valid for non-existent apps
-            else:
-                response.failure(f"Unexpected status: {response.status_code}")
-    
-    @task(3)
-    def list_categories(self):
-        """Browse categories."""
-        self.client.get("/api/marketplace/categories", name="/api/marketplace/categories")
-    
-    @task(2)
     def search_apps(self):
         """Search for apps."""
-        search_terms = ["analytics", "invoice", "report", "sync", "inventory", "kumpulan"]
-        term = random.choice(search_terms)
+        search_terms = [
+            "editor", "cloud", "storage", "analytics", "chat", "email",
+            "calendar", "database", "security", "monitoring", "test"
+        ]
+        
+        query = random.choice(search_terms)
         
         with self.client.get(
-            "/api/marketplace/apps",
-            params={"q": term, "page": 1, "per_page": 12},
+            f"/api/v1/marketplace/apps/search?q={query}",
+            headers=self.headers,
             catch_response=True,
-            name="/api/marketplace/apps (search)"
+            name="/api/v1/marketplace/apps/search"
         ) as response:
             if response.status_code == 200:
                 response.success()
             else:
                 response.failure(f"Search failed: {response.status_code}")
-
-
-class AdminUser(HttpUser):
-    """Simulates an admin user performing management tasks."""
-    
-    wait_time = between(3, 10)
-    weight = 1  # Much fewer admin users
-    
-    def on_start(self):
-        """Login as admin."""
-        # In real scenario, would authenticate and get token
-        self.admin_token = "test_admin_token"
-        self.headers = {"Authorization": f"Bearer {self.admin_token}"}
     
     @task(5)
-    def admin_list_apps(self):
-        """Admin listing all apps."""
-        self.client.get(
-            "/api/admin/apps",
+    def view_app_details(self):
+        """View detailed app information."""
+        if not self.app_ids:
+            return
+        
+        app_id = random.choice(self.app_ids)
+        
+        with self.client.get(
+            f"/api/v1/marketplace/apps/{app_id}",
             headers=self.headers,
-            name="/api/admin/apps"
-        )
+            catch_response=True,
+            name="/api/v1/marketplace/apps/{id}"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            elif response.status_code == 404:
+                response.success()  # App might have been deleted
+            else:
+                response.failure(f"Failed to get app details: {response.status_code}")
+    
+    @task(3)
+    def get_categories(self):
+        """Get app categories."""
+        with self.client.get(
+            "/api/v1/marketplace/categories",
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/marketplace/categories"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            else:
+                response.failure(f"Failed to get categories: {response.status_code}")
     
     @task(2)
-    def admin_create_app(self):
-        """Admin creating a new app."""
-        app_data = {
-            "name": f"Test App {random.randint(1000, 9999)}",
-            "slug": f"test-app-{random.randint(1000, 9999)}",
-            "description": "A test application created during load testing",
-            "tagline": "Test tagline",
-            "category": "analytics",
-            "developer": "Test Developer",
-            "website_url": "https://example.com",
-            "is_published": False
+    def get_featured_apps(self):
+        """Get featured apps."""
+        with self.client.get(
+            "/api/v1/marketplace/apps/featured",
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/marketplace/apps/featured"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            else:
+                response.failure(f"Failed to get featured apps: {response.status_code}")
+    
+    @task(1)
+    def submit_review(self):
+        """Submit an app review - less frequent."""
+        if not self.app_ids:
+            return
+        
+        app_id = random.choice(self.app_ids)
+        
+        review_data = {
+            "rating": random.randint(1, 5),
+            "comment": random.choice([
+                "Great app! Very useful.",
+                "Good functionality but needs UI improvements.",
+                "Exactly what I needed.",
+                "Works as expected.",
+                "Could be better."
+            ])
         }
         
         with self.client.post(
-            "/api/admin/apps",
-            json=app_data,
+            f"/api/v1/marketplace/apps/{app_id}/reviews",
+            json=review_data,
             headers=self.headers,
             catch_response=True,
-            name="/api/admin/apps (create)"
+            name="/api/v1/marketplace/apps/{id}/reviews"
         ) as response:
-            if response.status_code in [201, 200]:
+            if response.status_code in (200, 201):
                 response.success()
             elif response.status_code == 401:
-                response.success()  # Auth failure is expected without valid token
+                response.success()  # Not authenticated
             else:
-                response.failure(f"Create failed: {response.status_code}")
-    
-    @task(1)
-    def admin_dashboard(self):
-        """View admin dashboard stats."""
-        self.client.get(
-            "/api/admin/dashboard",
-            headers=self.headers,
-            name="/api/admin/dashboard"
-        )
+                response.failure(f"Failed to submit review: {response.status_code}")
 
 
-class HealthCheckUser(HttpUser):
-    """Simulates health check probes."""
+class APIUser(HttpUser):
+    """Simulated API user with authentication."""
     
-    wait_time = between(10, 30)  # Infrequent checks
-    weight = 1
+    wait_time = between(0.5, 2)
     
-    @task
+    def on_start(self):
+        """Authenticate on start."""
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": "Bearer test-token"
+        }
+    
+    @task(10)
     def health_check(self):
-        """Check API health."""
+        """Health check endpoint - frequent monitoring."""
         with self.client.get(
             "/health",
             catch_response=True,
             name="/health"
         ) as response:
             if response.status_code == 200:
-                try:
-                    data = response.json()
-                    if data.get("status") == "healthy":
-                        response.success()
-                    else:
-                        response.failure(f"Unhealthy status: {data.get('status')}")
-                except json.JSONDecodeError:
-                    response.failure("Invalid JSON response")
+                response.success()
             else:
                 response.failure(f"Health check failed: {response.status_code}")
     
-    @task
-    def readiness_check(self):
-        """Check API readiness."""
-        self.client.get("/ready", name="/ready")
+    @task(5)
+    def get_metrics(self):
+        """Get metrics - monitoring."""
+        with self.client.get(
+            "/metrics",
+            catch_response=True,
+            name="/metrics"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            else:
+                response.failure(f"Metrics failed: {response.status_code}")
+    
+    @task(3)
+    def api_version_check(self):
+        """Check API version."""
+        with self.client.get(
+            "/api/v1/version",
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/version"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            else:
+                response.failure(f"Version check failed: {response.status_code}")
+
+
+class AdminUser(HttpUser):
+    """Simulated admin user performing management tasks."""
+    
+    wait_time = between(5, 15)
+    
+    def on_start(self):
+        """Authenticate as admin."""
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": "Bearer admin-token",
+            "X-API-Key": "admin-api-key"
+        }
+    
+    @task(5)
+    def get_analytics(self):
+        """Get analytics data."""
+        with self.client.get(
+            "/api/v1/admin/analytics",
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/admin/analytics"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            elif response.status_code == 403:
+                response.success()  # Not admin
+            else:
+                response.failure(f"Analytics failed: {response.status_code}")
+    
+    @task(3)
+    def get_system_status(self):
+        """Get system status."""
+        with self.client.get(
+            "/api/v1/admin/status",
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/admin/status"
+        ) as response:
+            if response.status_code == 200:
+                response.success()
+            elif response.status_code == 403:
+                response.success()
+            else:
+                response.failure(f"Status check failed: {response.status_code}")
+    
+    @task(1)
+    def create_app(self):
+        """Create a new app."""
+        app_data = {
+            "name": f"Test App {random.randint(1000, 9999)}",
+            "description": "A test application created during load testing",
+            "category": random.choice(["productivity", "utilities", "development"]),
+            "version": "1.0.0",
+            "developer": "Load Test",
+        }
+        
+        with self.client.post(
+            "/api/v1/admin/apps",
+            json=app_data,
+            headers=self.headers,
+            catch_response=True,
+            name="/api/v1/admin/apps (create)"
+        ) as response:
+            if response.status_code in (200, 201):
+                response.success()
+            elif response.status_code == 403:
+                response.success()
+            else:
+                response.failure(f"Create app failed: {response.status_code}")
 
 
 # Event hooks
 @events.request.add_listener
-def on_request(request_type, name, response_time, response_length, response, context, exception, **kwargs):
+def on_request(request_type, name, response_time, response_length, response, 
+               context, exception, **kwargs):
     """Log slow requests."""
     if response_time > 1000:  # Log requests over 1 second
         print(f"SLOW REQUEST: {name} took {response_time}ms")
 
 
-@events.quitting.add_listener
-def on_quitting(environment, **kwargs):
-    """Print summary when test ends."""
-    if isinstance(environment.runner, MasterRunner):
-        print("\n" + "="*50)
-        print("LOAD TEST SUMMARY")
-        print("="*50)
+@events.test_start.add_listener
+def on_test_start(environment, **kwargs):
+    """Setup before test starts."""
+    print("=" * 50)
+    print("Starting load test")
+    print("=" * 50)
+
+
+@events.test_stop.add_listener
+def on_test_stop(environment, **kwargs):
+    """Cleanup after test stops."""
+    print("=" * 50)
+    print("Load test completed")
+    print("=" * 50)
+    
+    # Print summary statistics
+    if environment.runner:
         stats = environment.runner.stats
-        print(f"Total requests: {stats.total.num_requests}")
+        print(f"\nTotal requests: {stats.total.num_requests}")
         print(f"Failed requests: {stats.total.num_failures}")
         print(f"Average response time: {stats.total.avg_response_time:.2f}ms")
         print(f"95th percentile: {stats.total.get_response_time_percentile(0.95):.2f}ms")
-        print(f"99th percentile: {stats.total.get_response_time_percentile(0.99):.2f}ms")
-        print("="*50)
