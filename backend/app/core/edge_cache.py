@@ -87,6 +87,14 @@ CACHE_CONFIGS = {
         stale_while_revalidate=300,  # 5 minutes
         vary_headers=["Accept", "Accept-Encoding", "Accept-Language"]
     ),
+    # No cache - for dynamic/auth endpoints
+    CacheTier.NO_CACHE: CacheConfig(
+        tier=CacheTier.NO_CACHE,
+        max_age=0,
+        stale_while_revalidate=0,
+        private=True,
+        vary_headers=["Authorization", "Accept", "Accept-Encoding"]
+    ),
 }
 
 
