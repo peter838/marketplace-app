@@ -14,6 +14,7 @@ from collections import defaultdict
 
 from fastapi import Request, HTTPException, status
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
 
 from app.core.logging import get_logger
 
@@ -388,9 +389,9 @@ class WAFMiddleware(BaseHTTPMiddleware):
                 level=threat["threat_level"]
             )
             
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
+            return JSONResponse(
+                status_code=403,
+                content={
                     "error": "Request blocked by security policy",
                     "reason": threat["reason"],
                     "request_id": getattr(request.state, "request_id", "unknown")
