@@ -1,9 +1,6 @@
-"""
-React Query / TanStack Query Integration for App Marketplace
-
-Provides type-safe, cached API queries with automatic refetching,
-stale-while-revalidate, and optimistic updates.
-"""
+/**
+ * React Query / TanStack Query Integration for App Marketplace
+ */
 import {
   useQuery,
   useMutation,
@@ -11,15 +8,12 @@ import {
   UseQueryOptions,
   UseMutationOptions,
   QueryKey,
+  useInfiniteQuery,
 } from '@tanstack/react-query'
 import { useCallback } from 'react'
 
 import { api } from '../utils/api'
 import type { AppDetail, AppListResponse, CategoryList } from '../types'
-
-// ============================================================================
-// Query Keys
-// ============================================================================
 
 export const queryKeys = {
   apps: {
@@ -44,10 +38,6 @@ export const queryKeys = {
     status: () => [...queryKeys.health.all, 'status'] as const,
   },
 } as const
-
-// ============================================================================
-// Types
-// ============================================================================
 
 interface AppListFilters {
   page?: number
@@ -79,13 +69,11 @@ interface CreateAppInput {
 
 interface UpdateAppInput extends Partial<CreateAppInput> {}
 
-// ============================================================================
-// App Queries
-// ============================================================================
+interface AppsPage {
+  items: AppListResponse['items']
+  nextPage: number | undefined
+}
 
-/**
- * Hook to fetch paginated list of apps with caching
- */
 export function useApps(
   filters: AppListFilters = {},
   options?: Omit<UseQueryOptions<AppListResponse, Error, AppListResponse, QueryKey>, 'queryKey' | 'queryFn'>
@@ -93,16 +81,13 @@ export function useApps(
   return useQuery({
     queryKey: queryKeys.apps.list(filters),
     queryFn: () => api.marketplace.listApps(filters),
-    staleTime: 1000 * 60, // 1 minute
-    gcTime: 1000 * 60 * 5, // 5 minutes (formerly cacheTime)
+    staleTime: 1000 * 60,
+    gcTime: 1000 * 60 * 5,
     refetchOnWindowFocus: false,
     ...options,
   })
 }
 
-/**
- * Hook to fetch a single app by slug
- */
 export function useApp(
   slug: string,
   options?: Omit<UseQueryOptions<AppDetail, Error, AppDetail, QueryKey>, 'queryKey' | 'queryFn'>
@@ -110,16 +95,13 @@ export function useApp(
   return useQuery({
     queryKey: queryKeys.apps.detail(slug),
     queryFn: () => api.marketplace.getApp(slug),
-    staleTime: 1000 * 60 * 2, // 2 minutes
-    gcTime: 1000 * 60 * 10, // 10 minutes
+    staleTime: 1000 * 60 * 2,
+    gcTime: 1000 * 60 * 10,
     enabled: !!slug,
     ...options,
   })
 }
 
-/**
- * Hook to fetch app statistics
- */
 export function useAppStats(
   slug: string,
   options?: Omit<UseQueryOptions<{ views: number; installs: number; rating: number }, Error, { views: number; installs: number; rating: number }, QueryKey>, 'queryKey' | 'queryFn'>
@@ -127,72 +109,48 @@ export function useAppStats(
   return useQuery({
     queryKey: queryKeys.apps.stats(slug),
     queryFn: () => api.marketplace.getAppStats(slug),
-    staleTime: 1000 * 30, // 30 seconds
+    staleTime: 1000 * 30,
     enabled: !!slug,
     ...options,
   })
 }
 
-/**
- * Hook to fetch all categories
- */
 export function useCategories(
   options?: Omit<UseQueryOptions<CategoryList, Error, CategoryList, QueryKey>, 'queryKey' | 'queryFn'>
 ) {
   return useQuery({
     queryKey: queryKeys.categories.list(),
     queryFn: () => api.marketplace.listCategories(),
-    staleTime: 1000 * 60 * 60, // 1 hour - categories rarely change
-    gcTime: 1000 * 60 * 60 * 24, // 24 hours
+    staleTime: 1000 * 60 * 60,
+    gcTime: 1000 * 60 * 60 * 24,
     ...options,
   })
 }
 
-// ============================================================================
-// Admin Queries
-// ============================================================================
-
-/**
- * Hook to fetch all apps for admin (no caching, always fresh)
- */
 export function useAdminApps(
   options?: Omit<UseQueryOptions<AppListResponse, Error, AppListResponse, QueryKey>, 'queryKey' | 'queryFn'>
 ) {
   return useQuery({
     queryKey: queryKeys.admin.apps(),
     queryFn: () => api.admin.listApps(),
-    staleTime: 0, // Always fresh for admin
+    staleTime: 0,
     ...options,
   })
 }
 
-// ============================================================================
-// Health Queries
-// ============================================================================
-
-/**
- * Hook to check API health status
- */
 export function useHealthCheck(
   options?: Omit<UseQueryOptions<{ status: string; timestamp: string }, Error, { status: string; timestamp: string }, QueryKey>, 'queryKey' | 'queryFn'>
 ) {
   return useQuery({
     queryKey: queryKeys.health.status(),
     queryFn: () => api.health.check(),
-    staleTime: 1000 * 10, // 10 seconds
-    refetchInterval: 1000 * 30, // Poll every 30 seconds
+    staleTime: 1000 * 10,
+    refetchInterval: 1000 * 30,
     retry: 3,
     ...options,
   })
 }
 
-// ============================================================================
-// Mutations
-// ============================================================================
-
-/**
- * Hook to create a new app with optimistic updates
- */
 export function useCreateApp(
   options?: Omit<UseMutationOptions<AppDetail, Error, CreateAppInput, unknown>, 'mutationFn'>
 ) {
@@ -201,7 +159,6 @@ export function useCreateApp(
   return useMutation({
     mutationFn: (data) => api.admin.createApp(data),
     onSuccess: () => {
-      // Invalidate and refetch apps list
       queryClient.invalidateQueries({ queryKey: queryKeys.apps.all })
       queryClient.invalidateQueries({ queryKey: queryKeys.admin.apps() })
     },
@@ -209,41 +166,27 @@ export function useCreateApp(
   })
 }
 
-/**
- * Hook to update an app with optimistic updates
- */
 export function useUpdateApp(
-  options?: Omit<UseMutationOptions<AppDetail, Error, { slug: string; data: UpdateAppInput }, unknown>, 'mutationFn'>
+  options?: Omit<UseMutationOptions<AppDetail, Error, { slug: string; data: UpdateAppInput }, { previousApp: AppDetail | undefined }>, 'mutationFn'>
 ) {
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: ({ slug, data }) => api.admin.updateApp(slug, data),
     onMutate: async ({ slug, data }) => {
-      // Cancel outgoing refetches
       await queryClient.cancelQueries({ queryKey: queryKeys.apps.detail(slug) })
-
-      // Snapshot previous value
       const previousApp = queryClient.getQueryData<AppDetail>(queryKeys.apps.detail(slug))
-
-      // Optimistically update
       if (previousApp) {
-        queryClient.setQueryData(queryKeys.apps.detail(slug), {
-          ...previousApp,
-          ...data,
-        })
+        queryClient.setQueryData(queryKeys.apps.detail(slug), { ...previousApp, ...data })
       }
-
       return { previousApp }
     },
-    onError: (err, { slug }, context) => {
-      // Rollback on error
+    onError: (_err, { slug }, context) => {
       if (context?.previousApp) {
         queryClient.setQueryData(queryKeys.apps.detail(slug), context.previousApp)
       }
     },
     onSettled: (_, __, { slug }) => {
-      // Always refetch after error or success
       queryClient.invalidateQueries({ queryKey: queryKeys.apps.detail(slug) })
       queryClient.invalidateQueries({ queryKey: queryKeys.apps.all })
     },
@@ -251,9 +194,6 @@ export function useUpdateApp(
   })
 }
 
-/**
- * Hook to delete an app
- */
 export function useDeleteApp(
   options?: Omit<UseMutationOptions<void, Error, string, unknown>, 'mutationFn'>
 ) {
@@ -269,16 +209,8 @@ export function useDeleteApp(
   })
 }
 
-// ============================================================================
-// Prefetching Helpers
-// ============================================================================
-
-/**
- * Hook to prefetch app details for faster navigation
- */
 export function usePrefetchApp() {
   const queryClient = useQueryClient()
-
   return useCallback(
     (slug: string) => {
       queryClient.prefetchQuery({
@@ -291,16 +223,12 @@ export function usePrefetchApp() {
   )
 }
 
-/**
- * Hook to prefetch the next page of apps
- */
 export function usePrefetchNextAppsPage(filters: AppListFilters = {}) {
   const queryClient = useQueryClient()
   const { data } = useApps(filters)
-
   return useCallback(
     () => {
-      if (data?.has_more) {
+      if (data && data.page < data.pages) {
         const nextPage = (filters.page || 1) + 1
         queryClient.prefetchQuery({
           queryKey: queryKeys.apps.list({ ...filters, page: nextPage }),
@@ -313,20 +241,6 @@ export function usePrefetchNextAppsPage(filters: AppListFilters = {}) {
   )
 }
 
-// ============================================================================
-// Infinite Query (for virtual scrolling)
-// ============================================================================
-
-import { useInfiniteQuery } from '@tanstack/react-query'
-
-interface AppsPage {
-  apps: AppListResponse['apps']
-  nextPage: number | undefined
-}
-
-/**
- * Hook for infinite scrolling of apps
- */
 export function useInfiniteApps(
   baseFilters: Omit<AppListFilters, 'page'> = {},
   perPage: number = 20
@@ -334,15 +248,8 @@ export function useInfiniteApps(
   return useInfiniteQuery({
     queryKey: [...queryKeys.apps.lists(), 'infinite', baseFilters],
     queryFn: async ({ pageParam = 1 }): Promise<AppsPage> => {
-      const response = await api.marketplace.listApps({
-        ...baseFilters,
-        page: pageParam,
-        per_page: perPage,
-      })
-      return {
-        apps: response.apps,
-        nextPage: response.has_more ? pageParam + 1 : undefined,
-      }
+      const response = await api.marketplace.listApps({ ...baseFilters, page: pageParam, per_page: perPage })
+      return { items: response.items, nextPage: response.page < response.pages ? pageParam + 1 : undefined }
     },
     getNextPageParam: (lastPage) => lastPage.nextPage,
     initialPageParam: 1,
@@ -350,39 +257,11 @@ export function useInfiniteApps(
   })
 }
 
-// ============================================================================
-// Query Invalidation Helpers
-// ============================================================================
-
-/**
- * Hook to get query invalidation helpers
- */
 export function useInvalidateQueries() {
   const queryClient = useQueryClient()
-
-  const invalidateApps = useCallback(() => {
-    return queryClient.invalidateQueries({ queryKey: queryKeys.apps.all })
-  }, [queryClient])
-
-  const invalidateApp = useCallback(
-    (slug: string) => {
-      return queryClient.invalidateQueries({ queryKey: queryKeys.apps.detail(slug) })
-    },
-    [queryClient]
-  )
-
-  const invalidateCategories = useCallback(() => {
-    return queryClient.invalidateQueries({ queryKey: queryKeys.categories.all })
-  }, [queryClient])
-
-  const invalidateAll = useCallback(() => {
-    return queryClient.invalidateQueries()
-  }, [queryClient])
-
-  return {
-    invalidateApps,
-    invalidateApp,
-    invalidateCategories,
-    invalidateAll,
-  }
+  const invalidateApps = useCallback(() => queryClient.invalidateQueries({ queryKey: queryKeys.apps.all }), [queryClient])
+  const invalidateApp = useCallback((slug: string) => queryClient.invalidateQueries({ queryKey: queryKeys.apps.detail(slug) }), [queryClient])
+  const invalidateCategories = useCallback(() => queryClient.invalidateQueries({ queryKey: queryKeys.categories.all }), [queryClient])
+  const invalidateAll = useCallback(() => queryClient.invalidateQueries(), [queryClient])
+  return { invalidateApps, invalidateApp, invalidateCategories, invalidateAll }
 }
