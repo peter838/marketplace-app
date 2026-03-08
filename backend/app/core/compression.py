@@ -11,6 +11,7 @@ try:
 except ImportError:
     HAS_BROTLI = False
     brotli = None
+
 from typing import Optional
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -144,13 +145,15 @@ class CompressionMiddleware(BaseHTTPMiddleware):
         """Compress body using best available encoding."""
         # Prefer brotli if supported
         if "br" in accept_encoding:
-            try:
-                if not HAS_BROTLI:
-                return None, None
-            compressed = brotli.compress(body, quality=4)
-                return compressed, "br"
-            except Exception as e:
-                logger.warning("Brotli compression failed", error=str(e))
+            if not HAS_BROTLI:
+                # Fall through to gzip
+                pass
+            else:
+                try:
+                    compressed = brotli.compress(body, quality=4)
+                    return compressed, "br"
+                except Exception as e:
+                    logger.warning("Brotli compression failed", error=str(e))
         
         # Fall back to gzip
         if "gzip" in accept_encoding:
@@ -182,8 +185,8 @@ class RequestDecompressionMiddleware(BaseHTTPMiddleware):
                     body = gzip.decompress(body)
                 elif content_encoding == "br":
                     if not HAS_BROTLI:
-                raise HTTPException(status_code=415, detail="Brotli encoding not supported")
-            body = brotli.decompress(body)
+                        raise HTTPException(status_code=415, detail="Brotli encoding not supported")
+                    body = brotli.decompress(body)
                 elif content_encoding == "deflate":
                     import zlib
                     body = zlib.decompress(body)
