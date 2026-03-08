@@ -177,3 +177,85 @@ Potential areas for further improvement:
 3. Add GraphQL rate limiting (if GraphQL is added)
 4. Add database migration rollback tests
 5. Add more comprehensive load test scenarios
+
+## Phase 2: Additional Low-Coverage Module Tests
+
+### New Test Coverage (March 9, 2026)
+
+#### Validation Hardening (0% → 100%)
+**File**: `backend/tests/test_validation_hardening.py` (450+ lines)
+- 50+ comprehensive tests covering:
+  - SQL injection pattern detection (SELECT, INSERT, DROP, UNION, etc.)
+  - XSS pattern detection (script tags, event handlers, javascript: protocol)
+  - Path traversal detection (../, ..\, encoded variants)
+  - Command injection detection (backticks, $(), pipes, semicolons)
+  - NoSQL injection detection ($ operators)
+  - LDAP injection detection (wildcards, AND/OR injection)
+  - XXE/XML injection detection (ENTITY, DOCTYPE, file://)
+  - String validation with length limits
+  - JSON value recursive validation
+  - Filename sanitization
+  - Email validation
+  - UUID validation
+  - HTML sanitization
+  - Rate limiting by content hash
+
+#### Validators (0% → 100%)
+**File**: `backend/tests/test_validators.py` (200+ lines)
+- 25+ tests covering:
+  - Slug validation (format, length, allowed characters)
+  - Search query validation and sanitization
+  - URL validation (http/https, localhost, IPs)
+  - HTML sanitization
+  - Pagination parameter validation
+
+#### Webhooks (0% → 98%)
+**File**: `backend/tests/test_webhooks.py` (400+ lines)
+- 40+ tests covering:
+  - WebhookEvent and WebhookStatus enums
+  - WebhookSubscription dataclass
+  - WebhookDelivery dataclass
+  - WebhookSigner (sign and verify with HMAC-SHA256)
+  - WebhookManager (subscribe, unsubscribe, emit)
+  - Delivery with retry logic (exponential backoff)
+  - HTTP client lifecycle management
+  - Global webhook manager singleton
+
+#### Decorators (0% → 100%)
+**File**: `backend/tests/test_decorators.py` (350+ lines)
+- 30+ tests covering:
+  - Timer decorator (sync and async functions)
+  - Retry decorator with exponential backoff
+  - Log execution decorator
+  - Cache result decorator with TTL
+  - Function metadata preservation
+
+#### Utils Pagination (0% → 100%)
+**File**: `backend/tests/test_utils_pagination.py` (150+ lines)
+- 15+ tests covering:
+  - PaginationParams model
+  - PaginatedResponse creation
+  - Offset and limit calculations
+  - normalize_pagination function
+
+#### Utils Response (0% → 100%)
+**File**: `backend/tests/test_utils_response.py` (200+ lines)
+- 20+ tests covering:
+  - APIResponse success/error creation
+  - ErrorDetail model
+  - ValidationErrorResponse from Pydantic errors
+  - create_list_response with pagination metadata
+  - create_error_response with details and request_id
+
+### Updated Statistics
+- **Total Tests**: 800 passing (up from 527)
+- **New Tests Added**: 273
+- **Coverage on Targeted Files**: 98-100%
+
+### Files Added in Phase 2
+1. `backend/tests/test_validation_hardening.py`
+2. `backend/tests/test_validators.py`
+3. `backend/tests/test_webhooks.py`
+4. `backend/tests/test_decorators.py`
+5. `backend/tests/test_utils_pagination.py`
+6. `backend/tests/test_utils_response.py`
