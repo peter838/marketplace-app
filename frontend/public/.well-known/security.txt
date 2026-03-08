@@ -1,0 +1,27 @@
+# SourceSage Marketplace Security Information
+# ============================================
+
+# Our security policy and vulnerability disclosure program
+Policy: https://sourcesage.co/security-policy
+
+# How to report security vulnerabilities
+Contact: mailto:security@sourcesage.co
+Contact: https://sourcesage.co/contact/security
+
+# Our security acknowledgments page
+Acknowledgments: https://sourcesage.co/security-hall-of-fame
+
+# Preferred languages for communication
+Preferred-Languages: en, en-US
+
+# Our OpenPGP key for encrypted communication
+Encryption: https://sourcesage.co/pgp-key.txt
+
+# Canonical URI for this security.txt file
+Canonical: https://marketplace.sourcesage.co/.well-known/security.txt
+
+# Expiration date for this security.txt file (ISO 8601 format)
+Expires: 2027-03-08T00:00:00.000Z
+
+# Hiring - we're always looking for security talent
+Hiring: https://sourcesage.co/careers/security

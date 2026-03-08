@@ -1,333 +1,211 @@
 """
-Request Validation Middleware
-
-Provides comprehensive request validation:
-- JSON schema validation
-- Content-Type enforcement
-- Payload size limits
-- Request structure validation
+Enhanced Request Validation with Timestamp and Nonce Checking
+Prevents replay attacks and ensures request freshness.
 """
-import json
-from typing import Any, Callable, Dict, List, Optional, Type, Union
-from functools import wraps
+import time
+import hmac
+import hashlib
+from typing import Optional, Dict, Any
+from datetime import datetime, timedelta
+from fastapi import Request, HTTPException, status
+from app.core.config import settings
+from app.core.logging import get_logger
 
-from fastapi import HTTPException, Request
-from pydantic import BaseModel, ValidationError
+logger = get_logger(__name__)
 
 
 class RequestValidator:
-    """Validates incoming requests for security and correctness."""
+    """
+    Validates incoming requests for:
+    - Timestamp freshness (prevents replay attacks)
+    - Request signature (HMAC-SHA256)
+    - Nonce uniqueness (prevents duplicate requests)
+    """
     
-    # Maximum allowed content length (10MB)
-    MAX_CONTENT_LENGTH = 10 * 1024 * 1024
-    
-    # Allowed content types
-    ALLOWED_CONTENT_TYPES = [
-        "application/json",
-        "application/x-www-form-urlencoded",
-        "multipart/form-data",
-        "text/plain"
-    ]
-    
-    # Required headers for API requests
-    REQUIRED_API_HEADERS = [
-        "content-type"
-    ]
-    
-    def __init__(self):
-        self._schemas: Dict[str, Dict] = {}
-    
-    def validate_content_type(self, content_type: Optional[str]) -> bool:
-        """
-        Validate Content-Type header.
-        
-        Args:
-            content_type: The Content-Type header value
-            
-        Returns:
-            True if valid
-            
-        Raises:
-            HTTPException: If content type is not allowed
-        """
-        if not content_type:
-            return True  # No content type is OK for GET/DELETE
-        
-        # Extract main content type (ignore charset)
-        main_type = content_type.split(";")[0].strip().lower()
-        
-        if main_type not in self.ALLOWED_CONTENT_TYPES:
-            raise HTTPException(
-                status_code=415,
-                detail=f"Unsupported Content-Type: {content_type}. "
-                       f"Allowed: {', '.join(self.ALLOWED_CONTENT_TYPES)}"
-            )
-        
-        return True
-    
-    def validate_content_length(self, content_length: Optional[int]) -> bool:
-        """
-        Validate Content-Length header.
-        
-        Args:
-            content_length: The Content-Length header value
-            
-        Returns:
-            True if valid
-            
-        Raises:
-            HTTPException: If content is too large
-        """
-        if content_length is None:
-            return True
-        
-        if content_length > self.MAX_CONTENT_LENGTH:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Request body too large. Max: {self.MAX_CONTENT_LENGTH} bytes"
-            )
-        
-        return True
-    
-    def validate_json_body(self, body: Union[str, bytes]) -> Dict:
-        """
-        Validate and parse JSON body.
-        
-        Args:
-            body: Raw request body
-            
-        Returns:
-            Parsed JSON as dict
-            
-        Raises:
-            HTTPException: If JSON is invalid
-        """
-        try:
-            if isinstance(body, bytes):
-                body = body.decode("utf-8")
-            
-            # Check for JSON bomb (nested objects)
-            if len(body) > 100_000:  # 100KB limit for raw JSON
-                raise HTTPException(
-                    status_code=413,
-                    detail="JSON payload too large"
-                )
-            
-            parsed = json.loads(body)
-            
-            # Check depth to prevent stack overflow
-            if self._get_json_depth(parsed) > 10:
-                raise HTTPException(
-                    status_code=400,
-                    detail="JSON nesting too deep (max 10 levels)"
-                )
-            
-            return parsed
-            
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid JSON: {str(e)}"
-            )
-    
-    def _get_json_depth(self, obj: Any, current_depth: int = 0) -> int:
-        """Calculate the maximum depth of a JSON object."""
-        if current_depth > 10:
-            return current_depth
-        
-        if isinstance(obj, dict):
-            if not obj:
-                return current_depth
-            return max(
-                self._get_json_depth(v, current_depth + 1)
-                for v in obj.values()
-            )
-        elif isinstance(obj, list):
-            if not obj:
-                return current_depth
-            return max(
-                self._get_json_depth(item, current_depth + 1)
-                for item in obj
-            )
-        else:
-            return current_depth
-    
-    def validate_schema(
+    def __init__(
         self,
-        data: Dict,
-        schema: Dict[str, Any],
-        strict: bool = False
+        max_age_seconds: int = 300,  # 5 minutes
+        nonce_ttl_seconds: int = 3600,  # 1 hour
+    ):
+        self.max_age_seconds = max_age_seconds
+        self.nonce_ttl_seconds = nonce_ttl_seconds
+        self._seen_nonces: Dict[str, float] = {}  # In production, use Redis
+    
+    async def validate_request(
+        self,
+        request: Request,
+        api_key: str,
+        signature: Optional[str] = None,
+        timestamp: Optional[str] = None,
+        nonce: Optional[str] = None,
     ) -> bool:
         """
-        Validate data against a JSON schema.
+        Validate an incoming request.
         
         Args:
-            data: Data to validate
-            schema: Schema definition
-            strict: If True, reject unknown fields
+            request: FastAPI request object
+            api_key: The API key used for the request
+            signature: HMAC-SHA256 signature of the request
+            timestamp: Unix timestamp of the request
+            nonce: Unique nonce to prevent replay
             
         Returns:
-            True if valid
-            
-        Raises:
-            HTTPException: If validation fails
+            True if valid, raises HTTPException otherwise
         """
-        errors = []
+        # Validate timestamp
+        if timestamp:
+            if not self._validate_timestamp(timestamp):
+                logger.warning(
+                    "Request timestamp validation failed",
+                    timestamp=timestamp,
+                    client=request.client.host if request.client else "unknown",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Request timestamp expired or invalid",
+                )
         
-        # Check required fields
-        required = schema.get("required", [])
-        for field in required:
-            if field not in data:
-                errors.append(f"Missing required field: {field}")
+        # Validate nonce
+        if nonce:
+            if not self._validate_nonce(nonce):
+                logger.warning(
+                    "Request nonce validation failed - possible replay attack",
+                    nonce=nonce,
+                    client=request.client.host if request.client else "unknown",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Request nonce already used",
+                )
         
-        # Check field types
-        properties = schema.get("properties", {})
-        for field, value in data.items():
-            if field in properties:
-                field_schema = properties[field]
-                error = self._validate_field(field, value, field_schema)
-                if error:
-                    errors.append(error)
-            elif strict:
-                errors.append(f"Unknown field: {field}")
-        
-        if errors:
-            raise HTTPException(
-                status_code=400,
-                detail={"validation_errors": errors}
-            )
+        # Validate signature
+        if signature and timestamp:
+            body = await request.body()
+            if not self._validate_signature(
+                method=request.method,
+                path=request.url.path,
+                timestamp=timestamp,
+                nonce=nonce,
+                body=body,
+                api_key=api_key,
+                signature=signature,
+            ):
+                logger.warning(
+                    "Request signature validation failed",
+                    client=request.client.host if request.client else "unknown",
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid request signature",
+                )
         
         return True
     
-    def _validate_field(
+    def _validate_timestamp(self, timestamp: str) -> bool:
+        """Validate that timestamp is within acceptable window."""
+        try:
+            request_time = int(timestamp)
+            current_time = int(time.time())
+            
+            # Check if timestamp is in the future (clock skew)
+            if request_time > current_time + 60:  # Allow 1 minute future skew
+                return False
+            
+            # Check if timestamp is too old
+            if current_time - request_time > self.max_age_seconds:
+                return False
+            
+            return True
+        except (ValueError, TypeError):
+            return False
+    
+    def _validate_nonce(self, nonce: str) -> bool:
+        """Validate that nonce hasn't been used before."""
+        current_time = time.time()
+        
+        # Clean up old nonces
+        self._cleanup_old_nonces(current_time)
+        
+        # Check if nonce was seen
+        if nonce in self._seen_nonces:
+            return False
+        
+        # Record nonce
+        self._seen_nonces[nonce] = current_time
+        return True
+    
+    def _cleanup_old_nonces(self, current_time: float) -> None:
+        """Remove nonces older than TTL."""
+        cutoff = current_time - self.nonce_ttl_seconds
+        self._seen_nonces = {
+            k: v for k, v in self._seen_nonces.items() if v > cutoff
+        }
+    
+    def _validate_signature(
         self,
-        field_name: str,
-        value: Any,
-        field_schema: Dict
-    ) -> Optional[str]:
-        """Validate a single field against its schema."""
-        field_type = field_schema.get("type")
+        method: str,
+        path: str,
+        timestamp: str,
+        nonce: Optional[str],
+        body: bytes,
+        api_key: str,
+        signature: str,
+    ) -> bool:
+        """Validate HMAC-SHA256 signature."""
+        # Build signature payload
+        payload_parts = [method.upper(), path, timestamp]
+        if nonce:
+            payload_parts.append(nonce)
         
-        if field_type == "string":
-            if not isinstance(value, str):
-                return f"{field_name}: expected string, got {type(value).__name__}"
-            
-            # Check min/max length
-            if "minLength" in field_schema and len(value) < field_schema["minLength"]:
-                return f"{field_name}: minimum length is {field_schema['minLength']}"
-            
-            if "maxLength" in field_schema and len(value) > field_schema["maxLength"]:
-                return f"{field_name}: maximum length is {field_schema['maxLength']}"
-            
-            # Check pattern
-            if "pattern" in field_schema:
-                import re
-                if not re.match(field_schema["pattern"], value):
-                    return f"{field_name}: invalid format"
+        # Add body hash for POST/PUT/PATCH
+        if method.upper() in ["POST", "PUT", "PATCH"] and body:
+            body_hash = hashlib.sha256(body).hexdigest()
+            payload_parts.append(body_hash)
         
-        elif field_type == "integer":
-            if not isinstance(value, int) or isinstance(value, bool):
-                return f"{field_name}: expected integer, got {type(value).__name__}"
-            
-            if "minimum" in field_schema and value < field_schema["minimum"]:
-                return f"{field_name}: minimum value is {field_schema['minimum']}"
-            
-            if "maximum" in field_schema and value > field_schema["maximum"]:
-                return f"{field_name}: maximum value is {field_schema['maximum']}"
+        payload = "|".join(payload_parts)
         
-        elif field_type == "number":
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                return f"{field_name}: expected number, got {type(value).__name__}"
+        # Compute expected signature
+        expected_signature = hmac.new(
+            api_key.encode(),
+            payload.encode(),
+            hashlib.sha256,
+        ).hexdigest()
         
-        elif field_type == "boolean":
-            if not isinstance(value, bool):
-                return f"{field_name}: expected boolean, got {type(value).__name__}"
+        # Use constant-time comparison to prevent timing attacks
+        return hmac.compare_digest(signature, expected_signature)
+    
+    def generate_signature(
+        self,
+        method: str,
+        path: str,
+        timestamp: str,
+        nonce: Optional[str] = None,
+        body: Optional[bytes] = None,
+        api_key: Optional[str] = None,
+    ) -> str:
+        """
+        Generate a request signature.
         
-        elif field_type == "array":
-            if not isinstance(value, list):
-                return f"{field_name}: expected array, got {type(value).__name__}"
-            
-            if "minItems" in field_schema and len(value) < field_schema["minItems"]:
-                return f"{field_name}: minimum items is {field_schema['minItems']}"
-            
-            if "maxItems" in field_schema and len(value) > field_schema["maxItems"]:
-                return f"{field_name}: maximum items is {field_schema['maxItems']}"
+        Use this client-side to sign requests.
+        """
+        key = api_key or settings.ADMIN_API_KEY
         
-        elif field_type == "object":
-            if not isinstance(value, dict):
-                return f"{field_name}: expected object, got {type(value).__name__}"
+        payload_parts = [method.upper(), path, timestamp]
+        if nonce:
+            payload_parts.append(nonce)
         
-        return None
+        if method.upper() in ["POST", "PUT", "PATCH"] and body:
+            body_hash = hashlib.sha256(body).hexdigest()
+            payload_parts.append(body_hash)
+        
+        payload = "|".join(payload_parts)
+        
+        return hmac.new(
+            key.encode(),
+            payload.encode(),
+            hashlib.sha256,
+        ).hexdigest()
 
 
 # Global validator instance
 request_validator = RequestValidator()
-
-
-def validate_request(
-    max_size: int = 10 * 1024 * 1024,
-    allowed_types: Optional[List[str]] = None
-):
-    """
-    Decorator for request validation.
-    
-    Usage:
-        @router.post("/api/data")
-        @validate_request(max_size=1024*1024)
-        async def create_data(request: Request):
-            pass
-    """
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            request: Request = kwargs.get("request") or args[0]
-            
-            # Validate content type
-            content_type = request.headers.get("content-type")
-            request_validator.validate_content_type(content_type)
-            
-            # Validate content length
-            content_length = request.headers.get("content-length")
-            if content_length:
-                request_validator.validate_content_length(int(content_length))
-            
-            return await func(*args, **kwargs)
-        
-        return wrapper
-    return decorator
-
-
-def validate_pydantic(model_class: Type[BaseModel]):
-    """
-    Decorator to validate request body against a Pydantic model.
-    
-    Usage:
-        @router.post("/api/apps")
-        @validate_pydantic(AppCreateRequest)
-        async def create_app(data: AppCreateRequest):
-            pass
-    """
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            request: Request = kwargs.get("request") or args[0]
-            
-            try:
-                body = await request.json()
-                validated = model_class(**body)
-                kwargs["validated_data"] = validated
-            except ValidationError as e:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"validation_errors": e.errors()}
-                )
-            except json.JSONDecodeError:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Invalid JSON in request body"
-                )
-            
-            return await func(*args, **kwargs)
-        
-        return wrapper
-    return decorator
