@@ -2,6 +2,17 @@
 
 A serverless platform for third-party app integrations with SourceSage marketplace platforms.
 
+## Quick Links
+
+| Resource | Location |
+|----------|----------|
+| API Documentation | [docs/api/](docs/api/) |
+| Deployment Guide | [docs/deployment/](docs/deployment/) |
+| Security Documentation | [docs/security/](docs/security/) |
+| Development Guides | [docs/development/](docs/development/) |
+| Planning & Roadmaps | [docs/planning/](docs/planning/) |
+| Changelog | [docs/CHANGELOG.md](docs/CHANGELOG.md) |
+
 ## Architecture
 
 ### AWS Infrastructure
@@ -39,36 +50,47 @@ A serverless platform for third-party app integrations with SourceSage marketpla
 ```
 marketplace-apps/
 ├── backend/                 # FastAPI Lambda backend
-│   ├── app/
-│   │   ├── api/            # API routes
-│   │   ├── models/         # SQLAlchemy models (MySQL)
-│   │   ├── services/       # Business logic
-│   │   ├── core/           # Config, auth
-│   │   └── main.py         # Lambda handler
-│   ├── alembic/            # Database migrations
-│   ├── tests/              # Pytest tests
-│   ├── requirements.txt
-│   └── Dockerfile          # Lambda container
 ├── frontend/               # React SPA
-│   ├── src/
-│   │   ├── components/     # React components
-│   │   ├── pages/          # Route pages
-│   │   ├── lib/            # API clients, utils
-│   │   └── App.tsx
-│   ├── public/
-│   ├── index.html
-│   └── vite.config.ts
 ├── infrastructure/         # Terraform / CDK
-│   ├── terraform/          # AWS resources
-│   └── scripts/            # Deploy scripts
-├── .github/
-│   └── workflows/          # CI/CD pipelines
-│       ├── backend-deploy.yml
-│       └── frontend-deploy.yml
-├── database/
-│   └── schema.sql          # MySQL schema
+├── docs/                   # Documentation
+│   ├── api/                # API specs & documentation
+│   ├── deployment/         # Deployment & ops guides
+│   ├── security/           # Security audits & hardening
+│   ├── development/        # Development guides
+│   ├── planning/           # Roadmaps & improvement plans
+│   ├── adr/                # Architecture Decision Records
+│   ├── schema/             # Database schemas
+│   └── CHANGELOG.md        # Version history
+├── .github/workflows/      # CI/CD pipelines
+├── database/               # Database schemas
 └── docker-compose.yml      # Local development
 ```
+
+## Documentation
+
+### API & Integration
+- [API Documentation](docs/api/API.md) - Full API reference and endpoints
+
+### Deployment & Operations
+- [Deployment Guide](docs/deployment/DEPLOYMENT.md) - Complete deployment instructions
+- [Production Readiness](docs/deployment/PRODUCTION_READINESS.md) - Production checklist
+- [Platform Improvements Final](docs/deployment/PLATFORM_IMPROVEMENTS_FINAL.md) - Final improvements summary
+
+### Security
+- [Security Overview](docs/security/SECURITY.md) - Security architecture
+- [Security Hardening](docs/security/SECURITY_HARDENING.md) - Hardening measures
+
+### Development
+- [Code Review](docs/development/CODE_REVIEW.md) - Code review guidelines
+- [Code Review Improvements](docs/development/CODE_REVIEW_IMPROVEMENTS.md) - Review feedback
+- [Developer Experience](docs/development/DEVELOPER_EXPERIENCE.md) - DX improvements
+- [Performance Optimization](docs/development/PERFORMANCE_OPTIMIZATION.md) - Performance tuning
+
+### Planning & Roadmaps
+See [docs/planning/](docs/planning/) for improvement roadmaps and enhancement plans.
+
+### Architecture Decisions
+See [docs/adr/](docs/adr/) for Architecture Decision Records.
 
 ## Local Development
 
@@ -124,26 +146,13 @@ npm run dev
 ### Prerequisites
 1. AWS account with CLI access
 2. Terraform installed
-3. GitHub secrets configured:
-   - `AWS_ACCESS_KEY_ID`
-   - `AWS_SECRET_ACCESS_KEY`
-   - `AWS_REGION`
-   - `DATABASE_URL`
+3. GitHub secrets configured
 
 ### Deploy Infrastructure
 ```bash
 cd infrastructure/terraform
 terraform init
 terraform apply
-```
-
-### Manual Deploy
-```bash
-# Backend
-./scripts/deploy-backend.sh
-
-# Frontend
-./scripts/deploy-frontend.sh
 ```
 
 ## Environment Variables
