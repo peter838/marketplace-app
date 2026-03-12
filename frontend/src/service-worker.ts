@@ -187,7 +187,6 @@ self.addEventListener('push', (event) => {
     tag: data.tag || 'default',
     requireInteraction: data.requireInteraction || false,
     data: data.data || {},
-    actions: data.actions || [],
   }
 
   event.waitUntil(self.registration.showNotification(title, options))
@@ -313,7 +312,7 @@ self.addEventListener('fetch', (_event) => {
  */
 
 // Serve offline page for failed navigation requests
-const _offlineFallback = async (_event: FetchEvent): Promise<Response> => {
+export const offlineFallback = async (event: FetchEvent): Promise<Response> => {
   try {
     const response = await fetch(event.request)
     return response

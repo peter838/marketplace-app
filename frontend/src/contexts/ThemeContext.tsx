@@ -99,12 +99,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const newTheme = prev === 'dark' ? 'light' : 'dark';
-      localStorage.setItem(THEME_STORAGE_KEY, newTheme);
-      return newTheme;
-    });
-  }, []);
+    const newTheme: Theme = resolvedTheme === 'dark' ? 'light' : 'dark'
+    setTheme(newTheme)
+  }, [resolvedTheme, setTheme]);
 
   const value: ThemeContextType = {
     theme,

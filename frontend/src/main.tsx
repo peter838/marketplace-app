@@ -4,29 +4,18 @@ import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import './index.css'
 import { initSentry } from './utils/sentry'
-import { register } from './utils/serviceWorker'
+import { addNetworkStatusListener, registerServiceWorker } from './utils/serviceWorker'
 
-// Initialize Sentry for error tracking
 initSentry()
 
-// Register service worker for PWA support
-register({
-  onSuccess: (registration) => {
+registerServiceWorker().then((registration) => {
+  if (registration) {
     console.log('[SW] App is ready for offline use:', registration)
-  },
-  onUpdate: (registration) => {
-    console.log('[SW] New version available:', registration)
-    // Optionally show update notification to user
-    if (confirm('A new version is available. Reload to update?')) {
-      window.location.reload()
-    }
-  },
-  onOffline: () => {
-    console.log('[SW] App is now offline')
-  },
-  onOnline: () => {
-    console.log('[SW] App is back online')
-  },
+  }
+})
+
+addNetworkStatusListener((online) => {
+  console.log(online ? '[SW] App is back online' : '[SW] App is now offline')
 })
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

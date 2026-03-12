@@ -105,7 +105,7 @@ export function initWebVitalsTracking(): void {
       const entries = list.getEntries()
       
       entries.forEach((entry) => {
-        const fidEntry = entry as PerformanceEntry & { processingStart: number }
+        const fidEntry = entry as unknown as PerformanceEntry & { processingStart: number }
         const value = fidEntry.processingStart - fidEntry.startTime
         
         const metric: WebVitalsMetric = {
@@ -266,7 +266,7 @@ export function getNavigationTiming(): Record<string, number> | null {
     dnsLookup: navEntry.domainLookupEnd - navEntry.domainLookupStart,
     tcpConnection: navEntry.connectEnd - navEntry.connectStart,
     serverResponse: navEntry.responseEnd - navEntry.requestStart,
-    domProcessing: navEntry.domComplete - navEntry.domLoading,
+    domProcessing: navEntry.domComplete - navEntry.responseEnd,
     loadComplete: navEntry.loadEventEnd - navEntry.startTime,
   }
 }

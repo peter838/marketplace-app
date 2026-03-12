@@ -66,7 +66,7 @@ export function VirtualList<T>({
         item: items[i],
         index: i,
         style: {
-          position: 'absolute',
+          position: 'absolute' as const,
           top: i * itemHeight,
           left: 0,
           right: 0,
@@ -189,7 +189,7 @@ export function useVirtualList({
     return Array.from({ length: end - start }, (_, i) => ({
       index: start + i,
       style: {
-        position: 'absolute',
+        position: 'absolute' as const,
         top: itemPositions[start + i],
         left: 0,
         right: 0,

@@ -14,7 +14,7 @@ export default function MarketplacePage() {
     searchQuery, 
     selectedCategory,
     sortBy,
-    isLoading 
+    loading: isLoading 
   } = useMarketplace()
   
   // Track search timing
