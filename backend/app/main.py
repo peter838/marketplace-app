@@ -1,271 +1,73 @@
-"""
-Marketplace Apps Platform - FastAPI Backend
-Enhanced with security, performance, and monitoring features.
-"""
-import time
-import uuid
-import asyncio
+"""Main FastAPI application entry point."""
 from contextlib import asynccontextmanager
-
-import sentry_sdk
-from fastapi import FastAPI, Request, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse
-from mangum import Mangum
+from fastapi import FastAPI
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
-from app.core.sentry import init_sentry
-from app.core.logging import setup_logging, get_logger, RequestLogger
-from app.core.health import health_checker, HealthStatus
-from app.core.request_limits import RequestSizeLimitMiddleware
-from app.core.ip_allowlist import IPAllowlistMiddleware
-from app.core.tracing import init_tracing, TracingMiddleware
-from app.core.security_headers import SecurityHeadersMiddleware, get_csp_middleware
-from app.api import marketplace, admin, batch, enhanced, analytics
-from app.core.advanced import (
-    search_autocomplete,
-    webhook_delivery_system,
-    cache_invalidator,
-)
+from app.api import marketplace
+from app.core.logging import get_logger, RequestLogger
 
-# Setup logging
-setup_logging()
 logger = get_logger(__name__)
+
+# Rate limiter
+limiter = Limiter(
+    key_func=get_remote_address,
+    storage_uri=settings.rate_limit_storage_url,
+    default_limits=[settings.rate_limit_default],
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan handler with graceful shutdown."""
+    """Application lifespan manager."""
     # Startup
-    logger.info(
-        "Application starting",
-        version=settings.VERSION,
-        environment=settings.ENVIRONMENT,
-        redis_enabled=settings.redis_enabled,
-    )
-    
-    # Initialize Sentry
-    init_sentry()
-    
-    # Initialize distributed tracing
-    init_tracing()
-    
-    # Initialize cache invalidator
-    await cache_invalidator.start()
-    
-    # Start webhook delivery system
-    asyncio.create_task(webhook_delivery_system.start())
-    
+    logger.info(f"{settings.app_name} starting up...")
     yield
-    
     # Shutdown
-    logger.info("Application shutting down")
-    await cache_invalidator.stop()
-    webhook_delivery_system.stop()
-    await webhook_delivery_system.close()
+    logger.info(f"{settings.app_name} shutting down...")
 
 
+# Create FastAPI app
 app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    description="Serverless platform for third-party app integrations",
-    docs_url="/docs" if not settings.is_production else None,
-    redoc_url="/redoc" if not settings.is_production else None,
-    openapi_url="/openapi.json" if not settings.is_production else None,
+    title=settings.app_name,
+    description="Marketplace App API",
+    version="1.0.0",
     lifespan=lifespan,
 )
 
-# Add security headers middleware (CSP, HSTS, etc.)
-app.add_middleware(
-    SecurityHeadersMiddleware,
-    enable_hsts=settings.is_production,
-    hsts_max_age=31536000,
-    hsts_include_subdomains=True,
-    hsts_preload=True,
-)
+# Include routers
+app.include_router(marketplace.router, prefix="/api")
 
-# Add compression middleware
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# Rate limit error handler
+from fastapi.responses import JSONResponse
 
-# Add request size limit middleware
-app.add_middleware(RequestSizeLimitMiddleware, max_size=10 * 1024 * 1024)
-
-# Add distributed tracing middleware
-app.add_middleware(TracingMiddleware)
-
-# Add IP allowlist middleware for admin endpoints (if configured)
-admin_allowlist = getattr(settings, 'ADMIN_IP_ALLOWLIST', None)
-if admin_allowlist:
-    app.add_middleware(
-        IPAllowlistMiddleware,
-        allowlist=admin_allowlist,
-        paths=["/admin", "/api/v1/admin"]
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request, exc):
+    """Handle rate limit exceeded errors."""
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Rate limit exceeded. Please try again later."},
     )
 
-# Add trusted host middleware in production
-if settings.is_production:
-    app.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=["*.vercel.app", "*.sourcesage.co", "localhost"]
-    )
 
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=[
-        "*",
-        "X-Request-ID",
-        "X-Request-Signature",
-        "X-CSRF-Token",
-        "X-API-Key",
-        "X-Session-ID",
-    ],
-    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
-)
-
-
-@app.middleware("http")
-async def add_request_id(request: Request, call_next):
-    """Add unique request ID to all requests."""
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
-    request.state.request_id = request_id
-    
-    start_time = time.time()
-    response = await call_next(request)
-    process_time = time.time() - start_time
-    
-    response.headers["X-Request-ID"] = request_id
-    response.headers["X-Process-Time"] = str(process_time)
-    
-    return response
-
-
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    """Global exception handler with request ID."""
-    request_id = getattr(request.state, "request_id", "unknown")
-    
-    logger.error(
-        "Unhandled exception",
-        error=str(exc),
-        error_type=type(exc).__name__,
-        request_id=request_id,
-        path=request.url.path,
-    )
-    
-    if settings.is_production:
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": "Internal server error",
-                "request_id": request_id,
-            }
-        )
-    else:
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": str(exc),
-                "error_type": type(exc).__name__,
-                "request_id": request_id,
-            }
-        )
-
-
-# Health check endpoints
 @app.get("/health")
 async def health_check():
-    """Basic health check endpoint."""
+    """Health check endpoint."""
     return {
-        "status": HealthStatus.HEALTHY.value,
-        "version": settings.VERSION,
-        "environment": settings.ENVIRONMENT,
+        "status": "healthy",
+        "app": settings.app_name,
+        "version": "1.0.0",
     }
 
 
-@app.get("/health/live")
-async def liveness_check():
-    """Kubernetes liveness probe."""
-    return await health_checker.check_liveness()
+if __name__ == "__main__":
+    import uvicorn
 
-
-@app.get("/health/ready")
-async def readiness_check():
-    """Kubernetes readiness probe."""
-    check = await health_checker.check_readiness()
-    
-    if check["status"] != HealthStatus.HEALTHY.value:
-        return JSONResponse(status_code=503, content=check)
-    
-    return check
-
-
-@app.get("/health/detailed")
-async def detailed_health_check():
-    """Detailed health check with all dependencies."""
-    result = await health_checker.run_checks()
-    
-    status_code = 200
-    if result["status"] == HealthStatus.UNHEALTHY.value:
-        status_code = 503
-    elif result["status"] == HealthStatus.DEGRADED.value:
-        status_code = 200
-    
-    return JSONResponse(status_code=status_code, content=result)
-
-
-# Root endpoint
-@app.get("/")
-async def root():
-    """API root with basic info."""
-    return {
-        "name": settings.PROJECT_NAME,
-        "version": settings.VERSION,
-        "environment": settings.ENVIRONMENT,
-        "docs": "/docs" if not settings.is_production else None,
-        "health": "/health",
-        "features": {
-            "tracing": True,
-            "batch_operations": True,
-            "ip_allowlist": bool(admin_allowlist),
-            "search_autocomplete": True,
-            "app_ratings": True,
-            "bulk_operations": True,
-            "webhook_delivery": True,
-            "bot_detection": True,
-            "image_optimization": True,
-            "csp_headers": True,
-            "search_analytics": True,
-            "user_feedback": True,
-        },
-    }
-
-
-# Include routers
-app.include_router(marketplace.router)
-app.include_router(admin.router)
-app.include_router(batch.router)
-app.include_router(enhanced.router)
-app.include_router(analytics.router)
-
-
-# Metrics endpoint (Prometheus-compatible)
-@app.get("/metrics")
-async def metrics():
-    """Prometheus-compatible metrics endpoint."""
-    from app.core.monitoring import generate_prometheus_metrics
-    
-    metrics_content = await generate_prometheus_metrics()
-    return Response(
-        content=metrics_content,
-        media_type="text/plain"
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=settings.debug,
     )
-
-
-# Vercel serverless handler
-handler = Mangum(app)

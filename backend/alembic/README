@@ -1,0 +1,32 @@
+# Alembic Migration Tool
+
+This directory contains Alembic migration scripts for the database schema.
+
+## Usage
+
+### Generate a new migration
+```bash
+cd backend
+alembic revision --autogenerate -m "description"
+```
+
+### Apply migrations
+```bash
+alembic upgrade head
+```
+
+### Rollback migrations
+```bash
+alembic downgrade -1
+```
+
+### View current revision
+```bash
+alembic current
+```
+
+## Files
+
+- `env.py` - Alembic environment configuration
+- `script.py.mako` - Template for generating migration scripts
+- `versions/` - Directory containing migration scripts

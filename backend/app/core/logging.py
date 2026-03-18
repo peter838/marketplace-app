@@ -16,7 +16,7 @@ def setup_logging():
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
-        level=getattr(logging, settings.LOG_LEVEL),
+        level=getattr(logging, settings.log_level),
     )
     
     shared_processors = [

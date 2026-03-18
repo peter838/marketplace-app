@@ -158,8 +158,21 @@ export const marketplace = {
   listCategories: (): Promise<CategoryList> => 
     get<CategoryList>('/marketplace/categories'),
   
-  getAppStats: (slug: string): Promise<{ views: number; installs: number; rating: number }> => 
+  getAppStats: (slug: string): Promise<{ views: number; installs: number; rating: number }> =>
     get<{ views: number; installs: number; rating: number }>(`/marketplace/apps/${slug}/stats`),
+
+  // Install endpoints
+  getInstallStatus: (slug: string): Promise<{ success: boolean; is_installed: boolean; installed_at?: string }> =>
+    get<{ success: boolean; is_installed: boolean; installed_at?: string }>(`/marketplace/apps/${slug}/install-status`),
+
+  installApp: (slug: string): Promise<{ success: boolean; app_slug: string; install_id: string; installed_at: string; message: string }> =>
+    post<{ success: boolean; app_slug: string; install_id: string; installed_at: string; message: string }>(`/marketplace/apps/${slug}/install`),
+
+  uninstallApp: (slug: string): Promise<{ success: boolean; app_slug: string; uninstalled_at: string; message: string }> =>
+    delete<{ success: boolean; app_slug: string; uninstalled_at: string; message: string }>(`/marketplace/apps/${slug}/install`),
+
+  getMyInstalls: (): Promise<{ success: boolean; apps: { slug: string; app_name: string; installed_at: string }[] }> =>
+    get<{ success: boolean; apps: { slug: string; app_name: string; installed_at: string }[] }>('/marketplace/my-installs'),
 }
 
 // Admin API
